@@ -14,9 +14,22 @@
   <section id="welcome-screen" class="welcome-screen" aria-labelledby="welcome-title">
     <div class="ambient" aria-hidden="true"></div>
     <section class="welcome-card" aria-labelledby="welcome-title">
-      <span class="welcome-icon" data-icon="hand" aria-hidden="true"></span>
-      <h1 id="welcome-title" class="welcome-title">Seja bem-vindo!</h1>
-      <p class="welcome-subtitle">Para começar, informe seu nome.</p>
+      <div id="welcome-intro">
+        <span class="welcome-icon" data-icon="hand" aria-hidden="true"></span>
+        <h1 id="welcome-title" class="welcome-title">Seja bem-vindo!</h1>
+        <p class="welcome-subtitle">Vamos começar?</p>
+        <p class="welcome-intro-help">Organize suas entradas e despesas e acompanhe o que sobra no mês.</p>
+        <button id="welcome-start" class="primary-button welcome-start" type="button">
+          Vamos começar
+          <span data-icon="arrow" aria-hidden="true"></span>
+        </button>
+        <p id="welcome-intro-context" class="input-help" hidden></p>
+        <div id="saved-profiles" class="saved-profiles" hidden></div>
+      </div>
+      <div id="welcome-details" hidden>
+      <p class="welcome-step-label">Suas informações</p>
+      <h1 id="details-title" class="setup-title" tabindex="-1">Vamos conhecer você</h1>
+      <p class="welcome-subtitle">Informe seu nome e salário para começar.</p>
       <form id="welcome-form" class="welcome-form">
         <div class="field">
           <label for="welcome-name">Qual é o seu nome?</label>
@@ -26,17 +39,41 @@
           </div>
           <p id="welcome-name-help" class="input-help">Esse nome será usado na sua saudação.</p>
         </div>
+        <div class="field welcome-salary-field">
+          <label for="welcome-salary">Qual é o seu salário?</label>
+          <div class="input-wrap">
+            <span class="input-icon" data-icon="wallet" aria-hidden="true"></span>
+            <input id="welcome-salary" name="salary" type="text" inputmode="decimal" maxlength="18" autocomplete="off" placeholder="Ex.: 3.000,00" aria-describedby="welcome-salary-help" required>
+          </div>
+          <p id="welcome-salary-help" class="input-help">Será somado às entradas deste mês. Informe 0 se não houver salário.</p>
+        </div>
         <button id="welcome-continue" class="primary-button" type="submit">
-          Continuar
+          Ver meu resumo
           <span data-icon="arrow" aria-hidden="true"></span>
         </button>
-        <p id="welcome-error" class="error-message" role="alert" hidden></p>
+        <button id="welcome-back" class="text-button welcome-back" type="button">Voltar</button>
         <p id="welcome-context" class="input-help" hidden></p>
       </form>
-      <p class="welcome-footer">Você pode alterar seu nome depois em Meu perfil.</p>
-      <div id="saved-profiles" class="saved-profiles" hidden></div>
+      <p class="welcome-footer">Depois, você pode adicionar outras entradas e suas despesas no resumo.</p>
+      </div>
+      <p id="welcome-error" class="error-message" role="alert" hidden></p>
       <noscript><p class="error-message">Ative o JavaScript no navegador para abrir seu perfil e organizar suas finanças.</p></noscript>
     </section>
+  </section>
+
+  <section id="welcome-transition" class="transition-screen" aria-labelledby="loader-status" hidden>
+    <div class="ambient" aria-hidden="true"></div>
+    <div class="transition-copy">
+      <div class="wrapper summary-loader" aria-hidden="true">
+        <div class="circle"></div>
+        <div class="circle"></div>
+        <div class="circle"></div>
+        <div class="shadow"></div>
+        <div class="shadow"></div>
+        <div class="shadow"></div>
+      </div>
+      <p id="loader-status" class="sr-only" role="status" tabindex="-1">Preparando seu resumo…</p>
+    </div>
   </section>
 
   <div id="app-shell" class="app-shell" hidden>

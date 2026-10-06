@@ -25,7 +25,13 @@ function mockServer() {
       if (server.fail) throw new TypeError('fetch failed');
       const reply = (status, data) => ({ status, ok: status >= 200 && status < 300, json: async () => clone(data) });
       if (url === '/api/profiles' && options.method === 'POST') {
-        const profile = findOrCreateProfile(createEmptyState(), JSON.parse(options.body).name);
+        const input = JSON.parse(options.body);
+        const profile = findOrCreateProfile(createEmptyState(), input.name);
+        if (input.initialSalary?.amount > 0) addTransaction(profile, {
+          description: 'Salário', type: 'income', amount: input.initialSalary.amount, date: input.initialSalary.date,
+          categoryId: profile.categories.find(category => category.name === 'Salário' && category.type === 'income').id,
+          status: 'paid',
+        });
         const token = String.fromCharCode(65 + nextToken++).repeat(43);
         records.set(token, { profile, revision: 1 });
         return reply(201, { profile, revision: 1, accessToken: token });
@@ -82,6 +88,39 @@ test('acesso por nome cria conta distinta e metadados locais nunca incluem finan
   await client.enter('nome ignorado', firstToken);
   assert.equal(client.profile.id, first.id);
   assert.equal(client.profile.name, 'Ana Silva');
+});
+
+test('salário inicial vai junto com criação e nunca é enviado novamente ao retornar por token', async () => {
+  const server = mockServer();
+  const client = clientFor(server);
+  const salary = { amount: 347850, date: '2026-10-06' };
+  await client.enter('Ana', null, salary);
+  const token = client.token;
+  const transactionId = client.profile.transactions[0].id;
+  assert.deepEqual(server.calls[0].body, { name: 'Ana', initialSalary: salary });
+  assert.equal(server.calls[0].method, 'POST');
+  assert.equal(server.calls.length, 1);
+  assert.equal(client.profile.transactions.length, 1);
+  assert.equal(client.profile.transactions[0].amount, salary.amount);
+  assert.equal(client.revision, 1);
+  client.leave();
+  // Even a malformed salary argument is irrelevant when the private token identifies an existing profile.
+  await client.enter(undefined, token, { amount: -1, date: 'invalid', unexpected: true });
+  assert.equal(server.calls.at(-1).method, 'GET');
+  assert.equal(server.calls.at(-1).body, null);
+  assert.equal(server.calls.filter(call => call.method === 'POST').length, 1);
+  assert.equal(server.calls.filter(call => call.method === 'PUT').length, 0);
+  assert.equal(client.profile.transactions.length, 1);
+  assert.equal(client.profile.transactions[0].id, transactionId);
+  assert.equal(client.revision, 1);
+});
+
+test('salário zero é enviado explicitamente e preserva o perfil sem lançamentos', async () => {
+  const server = mockServer();
+  const client = clientFor(server);
+  await client.enter('Ana', null, { amount: 0, date: '2026-10-06' });
+  assert.deepEqual(server.calls[0].body.initialSalary, { amount: 0, date: '2026-10-06' });
+  assert.equal(client.profile.transactions.length, 0);
 });
 
 test('peek e parsing do link privado não ativam perfil nem aceitam tokens em outros formatos', async () => {

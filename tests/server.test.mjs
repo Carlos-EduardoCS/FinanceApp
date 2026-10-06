@@ -29,9 +29,9 @@ async function fixture(t, options = {}) {
   return { ...await start(), start, dataDir, staticDir };
 }
 
-async function createProfile(url, name = 'Ana') {
+async function createProfile(url, name = 'Ana', initialSalary = undefined) {
   const response = await fetch(`${url}/api/profiles`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, ...(initialSalary === undefined ? {} : { initialSalary }) }),
   });
   assert.equal(response.status, 201);
   assert.equal(response.headers.get('cache-control'), 'no-store');
@@ -62,6 +62,75 @@ test('a profile is empty, stored privately, and readable with its personal token
     const row = database.prepare('SELECT * FROM profiles').get();
     assert.equal(row.token_hash.length, 64);
     assert.equal(JSON.stringify(row).includes(created.accessToken), false);
+  } finally { database.close(); }
+});
+
+test('profile and received initial salary are stored atomically in the first revision', async t => {
+  const { url, dataDir } = await fixture(t);
+  const created = await createProfile(url, 'Ana', { amount: 347850, date: '2026-10-06' });
+  assert.equal(created.revision, 1);
+  assert.equal(created.profile.transactions.length, 1);
+  const salary = created.profile.transactions[0];
+  assert.equal(salary.description, 'Salário');
+  assert.equal(salary.type, 'income');
+  assert.equal(salary.amount, 347850);
+  assert.equal(salary.date, '2026-10-06');
+  assert.equal(salary.status, 'paid');
+  assert.equal(salary.recurrenceId, null);
+  assert.equal(salary.occurrence, null);
+  assert.equal(created.profile.categories.find(category => category.id === salary.categoryId).name, 'Salário');
+  const database = new DatabaseSync(join(dataDir, 'financas.sqlite'), { readOnly: true });
+  try {
+    const row = database.prepare('SELECT revision, data FROM profiles').get();
+    assert.equal(row.revision, 1);
+    assert.deepEqual(JSON.parse(row.data), created.profile);
+  } finally { database.close(); }
+  for (let index = 0; index < 3; index += 1) {
+    const returned = await fetch(`${url}/api/profile`, { headers: authorized(created.accessToken) }).then(response => response.json());
+    assert.equal(returned.profile.transactions.length, 1);
+    assert.equal(returned.profile.transactions[0].id, salary.id);
+    assert.equal(returned.revision, 1);
+  }
+});
+
+test('zero initial salary creates an empty profile but still requires a real calendar date', async t => {
+  const { url } = await fixture(t);
+  const created = await createProfile(url, 'Sem salário', { amount: 0, date: '2024-02-29' });
+  assert.equal(created.profile.transactions.length, 0);
+  assert.equal(created.revision, 1);
+  const response = await fetch(`${url}/api/profiles`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Data impossível', initialSalary: { amount: 0, date: '2026-02-29' } }),
+  });
+  assert.equal(response.status, 400);
+});
+
+test('invalid initial salaries reject creation before any profile is inserted', async t => {
+  const { url, dataDir } = await fixture(t);
+  const valid = { amount: 500000, date: '2026-10-06' };
+  const invalid = [
+    null, [], {}, { amount: 1 }, { date: valid.date },
+    { ...valid, amount: -1 }, { ...valid, amount: 1.5 }, { ...valid, amount: '100' },
+    { ...valid, amount: null }, { ...valid, amount: 1_000_000_000_001 },
+    { ...valid, date: '2026-02-29' }, { ...valid, date: '2026-04-31' },
+    { ...valid, date: '1899-12-31' }, { ...valid, date: '10000-01-01' },
+    { ...valid, date: '2026-10-06T00:00:00Z' }, { ...valid, date: 20261006 },
+    { ...valid, status: 'paid' }, { ...valid, accessToken: 'secret' },
+    JSON.parse('{"amount":100,"date":"2026-10-06","__proto__":{"polluted":true}}'),
+  ];
+  const database = new DatabaseSync(join(dataDir, 'financas.sqlite'), { readOnly: true });
+  try {
+    for (const initialSalary of invalid) {
+      const response = await fetch(`${url}/api/profiles`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Não inserir', initialSalary }),
+      });
+      assert.equal(response.status, 400, JSON.stringify(initialSalary));
+      assert.equal(database.prepare('SELECT COUNT(*) AS count FROM profiles').get().count, 0);
+    }
+    assert.equal({}.polluted, undefined);
+    await createProfile(url, 'Válido após erros', { amount: 1_000_000_000_000, date: '9999-12-31' });
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM profiles').get().count, 1);
   } finally { database.close(); }
 });
 

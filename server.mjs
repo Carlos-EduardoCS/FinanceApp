@@ -5,7 +5,7 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { createEmptyState, findOrCreateProfile, validateProfile } from './dist/model.mjs';
+import { createEmptyState, findOrCreateProfile, validateProfile, addTransaction } from './dist/model.mjs';
 
 const PROJECT_DIR = dirname(fileURLToPath(import.meta.url));
 // A 12 MB backup still fits after the client wraps its profile and revision in JSON.
@@ -53,12 +53,27 @@ function methodAllowed(request, response, methods) {
   throw new RequestError(405, 'Esta ação não é permitida neste endereço.');
 }
 
-function objectWithFields(value, fields) {
+function objectWithFields(value, fields, optional = []) {
   if (!value || typeof value !== 'object' || Array.isArray(value)
     || Object.keys(value).some(key => !fields.includes(key))
-    || fields.some(key => !Object.hasOwn(value, key))) {
+    || fields.some(key => !optional.includes(key) && !Object.hasOwn(value, key))) {
     throw new RequestError(400, 'Os dados enviados estão incompletos ou contêm campos não permitidos.');
   }
+}
+
+function validateInitialSalary(value) {
+  objectWithFields(value, ['amount', 'date']);
+  if (!Number.isSafeInteger(value.amount) || value.amount < 0 || value.amount > 1_000_000_000_000) {
+    throw new RequestError(400, 'Informe um salário válido em centavos; use zero para continuar sem salário.');
+  }
+  if (typeof value.date !== 'string' || !/^(?:19|[2-9]\d)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/.test(value.date)) {
+    throw new RequestError(400, 'Informe uma data válida para o salário inicial.');
+  }
+  const parsed = new Date(`${value.date}T12:00:00.000Z`);
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value.date) {
+    throw new RequestError(400, 'Informe uma data válida para o salário inicial.');
+  }
+  return { amount: value.amount, date: value.date };
 }
 
 async function readJSON(request, maximum) {
@@ -174,9 +189,20 @@ export function createFinanceServer({
         if (url.pathname === '/api/profiles') {
           methodAllowed(request, response, ['POST']);
           const body = await readJSON(request, maxBodyBytes);
-          objectWithFields(body, ['name']);
+          objectWithFields(body, ['name', 'initialSalary'], ['initialSalary']);
+          const initialSalary = Object.hasOwn(body, 'initialSalary') ? validateInitialSalary(body.initialSalary) : null;
           let profile;
-          try { profile = validateProfile(findOrCreateProfile(createEmptyState(), body.name)); }
+          try {
+            profile = findOrCreateProfile(createEmptyState(), body.name);
+            if (initialSalary?.amount > 0) {
+              addTransaction(profile, {
+                description: 'Salário', type: 'income', amount: initialSalary.amount, date: initialSalary.date,
+                categoryId: profile.categories.find(category => category.name === 'Salário' && category.type === 'income').id,
+                status: 'paid',
+              });
+            }
+            profile = validateProfile(profile);
+          }
           catch (error) { throw new RequestError(400, error.message); }
           const accessToken = randomBytes(32).toString('base64url');
           const hash = createHash('sha256').update(accessToken).digest('hex');

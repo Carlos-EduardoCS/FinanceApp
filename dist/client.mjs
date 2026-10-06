@@ -161,7 +161,7 @@ export class FinanceClient extends EventTarget {
     return readProfileResponse(result);
   }
 
-  async enter(name, token = null) {
+  async enter(name, token = null, initialSalary = null) {
     const epoch = ++this._epoch;
     this._entering = true;
     this._setStatus('saving');
@@ -172,7 +172,9 @@ export class FinanceClient extends EventTarget {
         activeToken = validateToken(token);
         result = await this._request('/profile', { token: activeToken });
       } else {
-        result = await this._request('/profiles', { method: 'POST', body: { name: normalizeName(name) } });
+        const body = { name: normalizeName(name) };
+        if (initialSalary !== null) body.initialSalary = initialSalary;
+        result = await this._request('/profiles', { method: 'POST', body });
         activeToken = validateToken(result?.accessToken);
       }
       const current = readProfileResponse(result);
