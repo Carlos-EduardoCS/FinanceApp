@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111315">
+  <meta name="description" content="Organize suas receitas, despesas e contas recorrentes em um perfil pessoal, com uma visão clara das suas finanças.">
+  <title>Minhas Finanças</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.mjs" type="module"></script>
+</head>
+<body data-theme="dark">
+  <section id="welcome-screen" class="welcome-screen" aria-labelledby="welcome-title">
+    <div class="ambient" aria-hidden="true"></div>
+    <section class="welcome-card" aria-labelledby="welcome-title">
+      <span class="welcome-icon" data-icon="hand" aria-hidden="true"></span>
+      <h1 id="welcome-title" class="welcome-title">Seja bem-vindo!</h1>
+      <p class="welcome-subtitle">Para começar, informe seu nome.</p>
+      <form id="welcome-form" class="welcome-form">
+        <div class="field">
+          <label for="welcome-name">Qual é o seu nome?</label>
+          <div class="input-wrap">
+            <span class="input-icon" data-icon="person" aria-hidden="true"></span>
+            <input id="welcome-name" name="name" type="text" maxlength="80" autocomplete="given-name" placeholder="Digite seu nome" aria-describedby="welcome-name-help" required>
+          </div>
+          <p id="welcome-name-help" class="input-help">Esse nome será usado na sua saudação.</p>
+        </div>
+        <button id="welcome-continue" class="primary-button" type="submit">
+          Continuar
+          <span data-icon="arrow" aria-hidden="true"></span>
+        </button>
+        <p id="welcome-error" class="error-message" role="alert" hidden></p>
+        <p id="welcome-context" class="input-help" hidden></p>
+      </form>
+      <p class="welcome-footer">Você pode alterar seu nome depois em Meu perfil.</p>
+      <div id="saved-profiles" class="saved-profiles" hidden></div>
+      <noscript><p class="error-message">Ative o JavaScript no navegador para abrir seu perfil e organizar suas finanças.</p></noscript>
+    </section>
+  </section>
+
+  <div id="app-shell" class="app-shell" hidden>
+    <aside id="sidebar" class="sidebar" aria-label="Navegação principal">
+      <div class="brand">
+        <span class="brand-icon" data-icon="wallet" aria-hidden="true"></span>
+        <span>Minhas Finanças</span>
+      </div>
+      <nav class="nav-links" aria-label="Abas do seu perfil">
+        <button class="nav-button active" type="button" data-page="resumo" aria-current="page">
+          <span data-icon="home" aria-hidden="true"></span>
+          <span>Resumo</span>
+        </button>
+        <button class="nav-button" type="button" data-page="movimentacoes">
+          <span data-icon="list" aria-hidden="true"></span>
+          <span>Movimentações</span>
+        </button>
+        <button class="nav-button" type="button" data-page="categorias">
+          <span data-icon="chart" aria-hidden="true"></span>
+          <span>Categorias</span>
+        </button>
+        <button class="nav-button" type="button" data-page="recorrentes">
+          <span data-icon="calendar" aria-hidden="true"></span>
+          <span>Contas recorrentes</span>
+        </button>
+        <button class="nav-button" type="button" data-page="perfil">
+          <span data-icon="person" aria-hidden="true"></span>
+          <span>Meu perfil</span>
+        </button>
+      </nav>
+      <div class="sidebar-bottom">
+        <button id="profile-pill" class="profile-pill" type="button" data-page="perfil" aria-label="Abrir meu perfil"></button>
+        <p id="sync-status" class="sync-status" role="status">Sincronizado</p>
+        <button class="text-button" type="button" data-action="leave">
+          <span data-icon="exit" aria-hidden="true"></span>
+          <span>Trocar perfil</span>
+        </button>
+      </div>
+    </aside>
+    <button id="sidebar-backdrop" class="sidebar-backdrop" type="button" aria-label="Fechar menu" hidden></button>
+    <main id="main-content" class="main-content" tabindex="-1"></main>
+    <button id="mobile-menu" class="mobile-menu" type="button" aria-label="Abrir menu" aria-controls="sidebar" aria-expanded="false">
+      <span data-icon="menu" aria-hidden="true"></span>
+    </button>
+  </div>
+
+  <dialog id="modal" class="modal" aria-labelledby="modal-title"></dialog>
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="false"></div>
+  <input id="import-file" class="file-input-hidden" type="file" accept=".json,application/json" aria-label="Selecionar backup do perfil" tabindex="-1" hidden>
+</body>
+</html>
