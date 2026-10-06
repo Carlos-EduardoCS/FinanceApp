@@ -24,15 +24,18 @@ Valores marcados como pendentes só entram nessa conta após confirmar o recebim
 
 ## Iniciar no computador
 
-É necessário **Node.js 22.13 ou mais recente**, com npm. O projeto usa recursos nativos do Node.js e não precisa instalar dependências.
+É necessário **Node.js 24 LTS**, com npm. O servidor usa SQLite no computador e o driver oficial do Neon quando uma conexão de nuvem está configurada.
 
-No Windows, abra `iniciar.cmd` nesta pasta. Você também pode abrir um terminal nesta pasta e executar:
+No Windows, abra `iniciar.cmd` nesta pasta; a dependência de produção será instalada automaticamente, se necessário. Você também pode abrir um terminal nesta pasta e executar:
 
 ```text
+npm ci
 npm start
 ```
 
 Em seguida, acesse [http://127.0.0.1:4173](http://127.0.0.1:4173) no navegador. Mantenha o servidor em execução durante o uso. Para encerrá-lo, pressione `Ctrl+C` no terminal.
+
+Abra o endereço acima para cadastrar perfis e salvar dados. A prévia do Live Server em `http://127.0.0.1:5500/dist/index.html` mostra apenas a interface e não executa o servidor do aplicativo. Ao abrir essa prévia, o app mostra um link para a versão completa e não envia cadastros para o servidor de arquivos.
 
 ## Perfis e sincronização
 
@@ -57,9 +60,9 @@ No celular, acesse `http://IP-DO-COMPUTADOR:4173`, substituindo `IP-DO-COMPUTADO
 
 ## Publicação e armazenamento
 
-Esta entrega contém o código e o servidor local. **Nenhum serviço de hospedagem foi contratado, configurado ou publicado.** Para acessar pela internet, é necessário hospedar o servidor Node.js em um serviço que mantenha o processo funcionando, usar HTTPS e reservar armazenamento persistente para a pasta dos dados. Um endereço publicado deve ser o mesmo para todos os seus aparelhos.
+O código está preparado para **Vercel + Neon PostgreSQL**. Na Vercel, o servidor grava os perfis no Neon por uma conexão configurada apenas no servidor. A interface mantém o cadastro por nome e salário e o acesso por link pessoal. Confira os passos e o estado da publicação em [PUBLICACAO.md](PUBLICACAO.md).
 
-As informações ficam em SQLite, na pasta `data/`, junto ao projeto. Essa pasta deve permanecer entre reinícios e novas versões. Serviços que apagam os arquivos locais a cada implantação precisam de um volume persistente ligado à pasta configurada em `DATA_DIR`.
+Sem `DATABASE_URL`, o computador continua usando `data/financas.sqlite`. Essa pasta deve permanecer entre reinícios e novas versões. Na Vercel, a conexão Neon é obrigatória: uma configuração ausente ou uma falha no banco não cria outro banco local temporário. As credenciais, o banco SQLite e seus backups ficam fora do Git e do envio à Vercel.
 
 Configurações opcionais:
 
@@ -68,6 +71,8 @@ Configurações opcionais:
 | `HOST` | `127.0.0.1` | Interface de rede; `0.0.0.0` aceita conexões externas ao computador. |
 | `PORT` | `4173` | Porta do servidor. |
 | `DATA_DIR` | `data/` nesta pasta | Pasta persistente do banco SQLite. |
+| `DATABASE_URL` | Não definida | Conexão PostgreSQL segura do Neon; ativa o armazenamento na nuvem. |
+| `POSTGRES_URL` | Não definida | Conexão alternativa fornecida pela integração, caso `DATABASE_URL` esteja ausente. |
 
 Exemplo no PowerShell:
 
@@ -84,18 +89,21 @@ npm start
 npm test
 ```
 
-Os testes cobrem as regras financeiras, a comunicação com o servidor e as animações, incluindo separação entre perfis, atualização entre aparelhos, conflitos de versão, validação, proteção do acesso, persistência após reiniciar, cancelamento de transições e preferência por movimento reduzido. Os testes do servidor criam bancos temporários e não alteram os dados de uso. Na última verificação, os **54 testes automáticos passaram**.
+Os testes cobrem as regras financeiras, comunicação, animações, separação de perfis, conflitos entre aparelhos, persistência e preparação de arquivos para publicação. O driver Neon é testado com PostgreSQL em memória, incluindo migração, cópia de segurança e recusa de sobrescrita de dados mais recentes. Nenhum teste altera perfis de uso. Na última verificação, os **63 testes automáticos passaram**. Esses testes não substituem a verificação final de uma conexão Neon e uma implantação reais.
 
 Os resultados e os fluxos conferidos desta entrega estão em [VERIFICACAO.md](VERIFICACAO.md).
 
 ## Organização do código
 
 - `dist/index.html`, `dist/styles.css` e `dist/app.mjs`: telas, aparência e interação no navegador.
-- `dist/motion.mjs`: transições de telas e apresentação progressiva da frase de boas-vindas.
+- `dist/motion.mjs`: transições de telas e intervalo de três segundos do loader.
 - `dist/model.mjs`: validação e regras de categorias, movimentações, recorrências e backups.
 - `dist/client.mjs`: acesso por link pessoal e comunicação com o servidor.
-- `server.mjs`: servidor HTTP e armazenamento SQLite.
+- `server.mjs`: servidor HTTP nativo, reconhecido pela Vercel.
+- `storage/`: armazenamento SQLite local e Neon PostgreSQL, com atualização por revisão.
+- `scripts/`: preparação do Neon, verificação da conexão e migração dos perfis locais.
+- `vercel.json`: configuração de publicação e inclusão dos arquivos da interface.
 - `tests/`: verificações automáticas.
 - `data/`: dados de uso, excluídos do controle de versão.
 
-O servidor limita requisições a 12,5 MB para permitir backups de até 12 MB com o envelope de sincronização. As chaves de acesso seguem em cabeçalhos de autorização; parâmetros na URL não concedem acesso pela API. Scripts são carregados do próprio projeto e as cores calculadas dos gráficos usam atributos de estilo permitidos pela política de conteúdo.
+No computador, o servidor aceita requisições de até 12,5 MB. Na Vercel, cada perfil precisa caber em aproximadamente 4 MB, incluindo seus lançamentos e foto. O cliente recebe esse limite e avisa antes de enviar alterações ou importar um backup grande demais. As chaves de acesso seguem em cabeçalhos de autorização; parâmetros na URL não concedem acesso pela API. Scripts são carregados do próprio projeto e as cores dos gráficos usam atributos de estilo permitidos pela política de conteúdo.

@@ -3,3 +3,10 @@ data/
 *.sqlite-*
 node_modules/
 tmp/
+.env
+.env.*
+!.env.example
+.vercel/
+.cache/
+work/
+backups/

@@ -118,6 +118,7 @@ test('invalid initial salaries reject creation before any profile is inserted', 
     { ...valid, status: 'paid' }, { ...valid, accessToken: 'secret' },
     JSON.parse('{"amount":100,"date":"2026-10-06","__proto__":{"polluted":true}}'),
   ];
+  await fetch(`${url}/api/health`);
   const database = new DatabaseSync(join(dataDir, 'financas.sqlite'), { readOnly: true });
   try {
     for (const initialSalary of invalid) {

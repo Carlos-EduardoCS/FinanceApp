@@ -10,6 +10,7 @@ const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMon
 const dateLabel=iso=>new Intl.DateTimeFormat('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric'}).format(new Date(iso+'T12:00:00'));
 const fold=s=>String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR');
 const client=new FinanceClient();
+const isStaticPreview=['127.0.0.1','localhost'].includes(location.hostname)&&location.pathname.endsWith('/dist/index.html');
 const routeNames={resumo:'Resumo',movimentacoes:'Movimentações',categorias:'Categorias',recorrentes:'Contas recorrentes',perfil:'Meu perfil'};
 const view={page:new URLSearchParams(location.search).get('aba')||'resumo',month:today().slice(0,7),search:'',type:'all',category:'all',status:'all',categorySearch:'',categoryType:'all',recurringSearch:'',recurringStatus:'all',pagination:1};
 if(!routeNames[view.page])view.page='resumo';
@@ -115,7 +116,7 @@ const fields={'movement-search':'search','movement-type':'type','movement-catego
 main.addEventListener('input',event=>{if(['movement-search','category-search','recurring-search'].includes(event.target.id)){view[fields[event.target.id]]=event.target.value;view.pagination=1;renderRoute();}if(event.target.closest('#profile-form'))profileDirty=true;});
 main.addEventListener('change',event=>{if(event.target.id==='month-select'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(event.target.value)){view.month=event.target.value;view.pagination=1;renderRoute();}else if(fields[event.target.id]){view[fields[event.target.id]]=event.target.value;view.pagination=1;renderRoute();}if(event.target.id==='profile-theme'){document.body.dataset.theme=event.target.value;profileDirty=true;}if(event.target.id==='avatar-file')chooseAvatar(event.target.files[0]).catch(error=>toast(error.message,'error'));});
 main.addEventListener('submit',async event=>{if(event.target.id!=='profile-form')return;event.preventDefault();const form=event.target,data=Object.fromEntries(new FormData(form));try{await busyForm(form,async()=>{const photo=pendingAvatar;await client.mutate(p=>{p.name=M.normalizeName(data.name);p.displayName=M.normalizeName(data.displayName);p.theme=data.theme;p.avatar=photo;});profileDirty=false;updateShell(true);renderSaved();toast('Perfil atualizado.');},'profile-error');}catch{}});
-$('import-file').addEventListener('change',async event=>{const file=event.target.files[0];event.target.value='';if(!file)return;try{if(file.size>12*1024*1024)throw new Error('O backup deve ter até 12 MB.');const imported=M.importProfileIntoState({profiles:client.getSavedProfiles()},await file.text());const temporaryStore=new Map(),importClient=new FinanceClient({storage:{getItem:key=>temporaryStore.get(key)||null,setItem:(key,value)=>temporaryStore.set(key,value)}});let importSaved=false;confirmModal('Importar como novo perfil?',`Será criado o perfil “${imported.name}” com ${imported.transactions.length} movimentações. O perfil atual será preservado.`,async()=>{if(!importClient.profile)await importClient.enter(imported.name);if(!importSaved){await importClient.replaceProfile(imported);importSaved=true;}await client.enter(imported.name,importClient.token);resetProfileView();view.page='resumo';profileDirty=false;updateShell(true);renderSaved();},'Importar backup');}catch(error){toast(error.message,'error');}});
+$('import-file').addEventListener('change',async event=>{const file=event.target.files[0];event.target.value='';if(!file)return;try{if(file.size>12*1024*1024)throw new Error('O backup deve ter até 12 MB.');const imported=M.importProfileIntoState({profiles:client.getSavedProfiles()},await file.text());client.validateProfileSize(imported);const temporaryStore=new Map(),importClient=new FinanceClient({maxBodyBytes:client.maxBodyBytes,storage:{getItem:key=>temporaryStore.get(key)||null,setItem:(key,value)=>temporaryStore.set(key,value)}});let importSaved=false;confirmModal('Importar como novo perfil?',`Será criado o perfil “${imported.name}” com ${imported.transactions.length} movimentações. O perfil atual será preservado.`,async()=>{if(!importClient.profile)await importClient.enter(imported.name);if(!importSaved){await importClient.replaceProfile(imported);importSaved=true;}await client.enter(imported.name,importClient.token);resetProfileView();view.page='resumo';profileDirty=false;updateShell(true);renderSaved();},'Importar backup');}catch(error){toast(error.message,'error');}});
 $('mobile-menu').addEventListener('click',()=>{if($('sidebar').classList.contains('open')){closeSidebar();return;}$('sidebar').classList.add('open');$('sidebar-backdrop').hidden=false;$('mobile-menu').setAttribute('aria-expanded','true');document.body.classList.add('sidebar-open');main.inert=true;$('sidebar').querySelector('.nav-button.active')?.focus();});
 $('sidebar-backdrop').addEventListener('click',closeSidebar);
 document.addEventListener('keydown',event=>{if(!$('sidebar').classList.contains('open'))return;if(event.key==='Escape'){event.preventDefault();closeSidebar();}else if(event.key==='Tab'){const nodes=[...$('sidebar').querySelectorAll('button:not([disabled])'),$('sidebar-backdrop')];const current=nodes.indexOf(document.activeElement);event.preventDefault();nodes[(current+(event.shiftKey?-1:1)+nodes.length)%nodes.length].focus();}});
@@ -171,7 +172,9 @@ $('welcome-start').addEventListener('click',()=>showWelcomeStep('details'));
 $('welcome-back').addEventListener('click',()=>showWelcomeStep('intro'));
 $('saved-profiles').addEventListener('click',event=>{const b=event.target.closest('button');if(!b)return;selectSession(b.id==='new-profile'?null:client.getSavedProfiles().find(s=>s.id===b.dataset.savedProfile)).catch(error=>toast(error.message,'error'));});
 $('welcome-form').addEventListener('submit',async event=>{
- event.preventDefault();const controls=[...$('welcome-form').querySelectorAll('button,input')];$('welcome-error').hidden=true;
+ event.preventDefault();
+ if(isStaticPreview){$('server-help').hidden=false;$('server-help-link').focus();return;}
+ const controls=[...$('welcome-form').querySelectorAll('button,input')];$('welcome-error').hidden=true;
  try{
   const name=welcomeToken?$('welcome-name').value:M.normalizeName($('welcome-name').value);
   const salary=welcomeToken?null:{amount:parseMoney($('welcome-salary').value,true),date:today()};
@@ -186,6 +189,7 @@ $('welcome-form').addEventListener('submit',async event=>{
  finally{controls.forEach(c=>c.disabled=false);}
 });
 async function initialize(){
+ if(isStaticPreview){$('server-help').hidden=false;return;}
  renderSaved();const hadAccessLink=location.hash.includes('perfil'),token=parseAccessToken(location.hash);
  if(location.hash)history.replaceState(null,'',location.pathname+location.search);
  if(hadAccessLink&&!token){$('welcome-error').textContent='O link pessoal está incompleto. Confira o endereço ou crie um novo perfil.';$('welcome-error').hidden=false;return;}

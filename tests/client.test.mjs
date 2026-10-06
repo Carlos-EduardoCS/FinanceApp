@@ -64,6 +64,56 @@ function addExpense(profile, amount = 12345) {
   addTransaction(profile, { description: 'Mercado', type: 'expense', amount, date: '2026-10-05', categoryId: profile.categories.find(item => item.type === 'expense').id, status: 'paid' });
 }
 
+test('a static HTML preview cannot activate a profile or save an access key', async () => {
+  const storage = new Storage();
+  const client = new FinanceClient({ storage, fetchImpl: async () => new Response('<!doctype html><html>Preview</html>', { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }) });
+  await assert.rejects(client.enter('Teste de conexão', null, { amount: 3000000, date: '2026-10-06' }), /Inicie o projeto com iniciar\.cmd/);
+  assert.equal(client.profile, null);
+  assert.equal(client.token, null);
+  assert.deepEqual(client.getSavedProfiles(), []);
+  assert.equal(client.status, 'error');
+});
+
+test('a platform payload limit explains the failure even when Vercel replies with HTML', async () => {
+  const client = new FinanceClient({ storage: new Storage(), fetchImpl: async () => new Response('<html>FUNCTION_PAYLOAD_TOO_LARGE</html>', { status: 413, headers: { 'Content-Type': 'text/html' } }) });
+  await assert.rejects(client.enter('Perfil teste'), error => error instanceof ApiError && error.status === 413 && /tamanho permitido/.test(error.message));
+  assert.equal(client.profile, null);
+  assert.deepEqual(client.getSavedProfiles(), []);
+});
+
+test('cloud limits prevent an oversized backup or save from creating a partial request', async () => {
+  const server = mockServer();
+  const client = new FinanceClient({ storage: new Storage(), fetchImpl: async (...args) => {
+    const response = await server.fetch(...args);
+    const payload = await response.json();
+    return { ...response, json: async () => ({ ...payload, limits: { maxBodyBytes: 4_000_000 } }) };
+  } });
+  await client.enter('Perfil teste');
+  assert.equal(client.maxBodyBytes, 4_000_000);
+  assert.throws(() => client.validateProfileSize({ payload: 'a'.repeat(4_000_000) }), error => error.status === 413);
+  const calls = server.calls.length;
+  await assert.rejects(client._request('/profile', { method: 'PUT', token: client.token, body: { payload: 'a'.repeat(4_000_000) } }), error => error.status === 413);
+  assert.equal(server.calls.length, calls);
+  assert.equal(client.revision, 1);
+});
+
+test('an unsupported preview POST explains the correct way to start the app', async () => {
+  for (const status of [404, 405, 501]) {
+    const client = new FinanceClient({ storage: new Storage(), fetchImpl: async () => new Response('', { status }) });
+    await assert.rejects(client.enter('Teste de conexão'), /não está conectado ao servidor do app/);
+    assert.equal(client.profile, null);
+  }
+});
+
+test('a malformed API reply remains an error and is not retried as a new profile', async () => {
+  let calls = 0;
+  const client = new FinanceClient({ storage: new Storage(), fetchImpl: async () => { calls++; return new Response('{', { status: 201, headers: { 'Content-Type': 'application/json' } }); } });
+  await assert.rejects(client.enter('Teste de conexão'), /Não foi possível ler a resposta/);
+  assert.equal(calls, 1);
+  assert.equal(client.profile, null);
+  assert.equal(client.token, null);
+});
+
 test('acesso por nome cria conta distinta e metadados locais nunca incluem finanças', async () => {
   const server = mockServer();
   const storage = new Storage();

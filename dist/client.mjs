@@ -71,6 +71,7 @@ export class FinanceClient extends EventTarget {
     this._location = options.location ?? globalThis.location ?? null;
     this._apiBase = (options.apiBase ?? '/api').replace(/\/$/, '');
     this._today = options.today ?? localToday;
+    this.maxBodyBytes = options.maxBodyBytes ?? 12_500_000;
     this._storage = null;
     try { this._storage = Object.hasOwn(options, 'storage') ? options.storage : globalThis.localStorage; }
     catch { /* Some private browsing contexts deny access to storage entirely. */ }
@@ -129,12 +130,16 @@ export class FinanceClient extends EventTarget {
     const headers = { Accept: 'application/json' };
     if (token !== null) headers.Authorization = `Bearer ${validateToken(token)}`;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const encodedBody = body === undefined ? undefined : JSON.stringify(body);
+    if (encodedBody !== undefined && new TextEncoder().encode(encodedBody).length > this.maxBodyBytes - 1_024) {
+      throw new ApiError('Este perfil ultrapassa o tamanho permitido para sincronização. Exporte um backup antes de reduzir os registros.', { status: 413 });
+    }
     let response;
     try {
       if (!this._fetch) throw new Error();
       response = await this._fetch(`${this._apiBase}${route}`, {
         method, headers, cache: 'no-store', credentials: 'same-origin',
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(encodedBody === undefined ? {} : { body: encodedBody }),
       });
     } catch {
       const offline = globalThis.navigator?.onLine === false;
@@ -142,9 +147,22 @@ export class FinanceClient extends EventTarget {
         ? 'Você está sem conexão. Reconecte-se para acessar e salvar seu perfil.'
         : 'Não foi possível acessar o servidor. Verifique a conexão e tente novamente.');
     }
+    const responseType = response.headers?.get?.('content-type') ?? '';
+    if (response.status === 413) {
+      throw new ApiError('Este perfil ultrapassa o tamanho permitido para sincronização. Exporte um backup antes de reduzir os registros.', { status: 413 });
+    }
+    const wrongServerMessage = 'Este endereço não está conectado ao servidor do app. Inicie o projeto com iniciar.cmd e abra o endereço informado na janela.';
+    if (/^text\/html(?:\s*;|\s*$)/i.test(responseType)) {
+      throw new ApiError(wrongServerMessage, { status: 502 });
+    }
     let result;
     try { result = await response.json(); }
-    catch { throw new ApiError('Não foi possível ler a resposta do servidor. Tente novamente.', { status: response.status || 502 }); }
+    catch {
+      if ([404, 405, 501].includes(response.status)) throw new ApiError(wrongServerMessage, { status: 502 });
+      throw new ApiError('Não foi possível ler a resposta do servidor. Tente novamente.', { status: response.status || 502 });
+    }
+    const maximum = result?.limits?.maxBodyBytes;
+    if (Number.isSafeInteger(maximum) && maximum >= 1_024 && maximum <= 12_500_000) this.maxBodyBytes = maximum;
     if (!response.ok) {
       let current = null;
       if (response.status === 409) current = readProfileResponse(result);
@@ -159,6 +177,13 @@ export class FinanceClient extends EventTarget {
   async peek(token) {
     const result = await this._request('/profile', { token: validateToken(token) });
     return readProfileResponse(result);
+  }
+
+  validateProfileSize(profile) {
+    const bytes = new TextEncoder().encode(JSON.stringify({ profile, revision: this.revision ?? 1 })).length;
+    if (bytes > this.maxBodyBytes - 1_024) {
+      throw new ApiError('Este backup ultrapassa o tamanho permitido para sincronização neste servidor.', { status: 413 });
+    }
   }
 
   async enter(name, token = null, initialSalary = null) {

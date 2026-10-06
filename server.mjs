@@ -1,15 +1,17 @@
 import { createServer } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { DatabaseSync } from 'node:sqlite';
 import { createEmptyState, findOrCreateProfile, validateProfile, addTransaction } from './dist/model.mjs';
+import { createProfileStore } from './storage/index.mjs';
+import { StorageUnavailableError } from './storage/errors.mjs';
 
 const PROJECT_DIR = dirname(fileURLToPath(import.meta.url));
 // A 12 MB backup still fits after the client wraps its profile and revision in JSON.
 const MAX_BODY_BYTES = 12_500_000;
+// Leave room below Vercel's 4.5 MB request/response limit.
+export const CLOUD_MAX_BODY_BYTES = 4_000_000;
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -110,8 +112,12 @@ function tokenHash(request) {
   return createHash('sha256').update(match[1]).digest('hex');
 }
 
-function profileResponse(row) {
-  return { profile: JSON.parse(row.data), revision: row.revision };
+function profileResponse(row, cloud, maximum) {
+  const profile = JSON.parse(row.data);
+  if (cloud && Buffer.byteLength(JSON.stringify(profile)) > maximum - 1_024) {
+    throw new RequestError(413, 'Este perfil ultrapassa o tamanho permitido para sincronização. Exporte um backup pelo servidor local.');
+  }
+  return { profile, revision: row.revision, ...(cloud ? { limits: { maxBodyBytes: maximum } } : {}) };
 }
 
 function withinRoot(root, destination) {
@@ -151,30 +157,16 @@ async function serveStatic(request, response, pathname, staticDir) {
   response.end(request.method === 'HEAD' ? undefined : await readFile(resolved));
 }
 
-/** Creates an unbound server. Closing the HTTP server also closes its SQLite database. */
+/** Creates an unbound server with the same API for SQLite and Neon. */
 export function createFinanceServer({
   dataDir = process.env.DATA_DIR ?? join(PROJECT_DIR, 'data'),
   staticDir = join(PROJECT_DIR, 'dist'),
-  maxBodyBytes = MAX_BODY_BYTES,
+  cloud = process.env.VERCEL === '1',
+  maxBodyBytes = cloud ? CLOUD_MAX_BODY_BYTES : MAX_BODY_BYTES,
+  databaseURL = process.env.DATABASE_URL || process.env.POSTGRES_URL || '',
+  store = createProfileStore({ dataDir, databaseURL, cloud }),
 } = {}) {
-  const dataPath = resolve(dataDir);
   const staticPath = resolve(staticDir);
-  mkdirSync(dataPath, { recursive: true });
-  const database = new DatabaseSync(join(dataPath, 'financas.sqlite'));
-  database.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA busy_timeout = 5000;
-    CREATE TABLE IF NOT EXISTS profiles (
-      id TEXT PRIMARY KEY,
-      token_hash TEXT NOT NULL UNIQUE,
-      revision INTEGER NOT NULL DEFAULT 1,
-      data TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-  `);
-  const selectByToken = database.prepare('SELECT id, revision, data FROM profiles WHERE token_hash = ?');
-  const insertProfile = database.prepare('INSERT INTO profiles (id, token_hash, revision, data, updated_at) VALUES (?, ?, 1, ?, ?)');
-  const updateProfile = database.prepare('UPDATE profiles SET data = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND token_hash = ? AND revision = ?');
 
   const server = createServer(async (request, response) => {
     securityHeaders(response);
@@ -184,6 +176,7 @@ export function createFinanceServer({
         if (url.search) throw new RequestError(400, 'Este endereço não aceita parâmetros na URL.');
         if (url.pathname === '/api/health') {
           methodAllowed(request, response, ['GET', 'HEAD']);
+          await store.health();
           return sendJSON(request, response, 200, { ok: true });
         }
         if (url.pathname === '/api/profiles') {
@@ -206,15 +199,15 @@ export function createFinanceServer({
           catch (error) { throw new RequestError(400, error.message); }
           const accessToken = randomBytes(32).toString('base64url');
           const hash = createHash('sha256').update(accessToken).digest('hex');
-          insertProfile.run(profile.id, hash, JSON.stringify(profile), new Date().toISOString());
-          return sendJSON(request, response, 201, { profile, revision: 1, accessToken });
+          await store.insert(profile, hash);
+          return sendJSON(request, response, 201, { profile, revision: 1, accessToken, ...(cloud ? { limits: { maxBodyBytes } } : {}) });
         }
         if (url.pathname === '/api/profile') {
           methodAllowed(request, response, ['GET', 'HEAD', 'PUT']);
           const hash = tokenHash(request);
-          const row = selectByToken.get(hash);
+          const row = await store.getByToken(hash);
           if (!row) throw new RequestError(401, 'Este perfil precisa de um link de acesso válido.');
-          if (request.method !== 'PUT') return sendJSON(request, response, 200, profileResponse(row));
+          if (request.method !== 'PUT') return sendJSON(request, response, 200, profileResponse(row, cloud, maxBodyBytes));
           const body = await readJSON(request, maxBodyBytes);
           objectWithFields(body, ['profile', 'revision']);
           if (!Number.isSafeInteger(body.revision) || body.revision < 1) throw new RequestError(400, 'A versão dos dados é inválida.');
@@ -222,22 +215,25 @@ export function createFinanceServer({
           try { profile = validateProfile(body.profile); }
           catch (error) { throw new RequestError(400, error.message); }
           if (profile.id !== row.id) throw new RequestError(403, 'Este link não pode alterar outro perfil.');
-          const result = updateProfile.run(JSON.stringify(profile), new Date().toISOString(), row.id, hash, body.revision);
-          const current = selectByToken.get(hash);
-          if (result.changes !== 1) {
+          if (cloud && Buffer.byteLength(JSON.stringify(profile)) > maxBodyBytes - 1_024) {
+            throw new RequestError(413, 'Este perfil ultrapassa o tamanho permitido para sincronização. Exporte um backup antes de reduzir os registros.');
+          }
+          const result = await store.update(profile, hash, body.revision);
+          if (!result.row) throw new RequestError(401, 'Este perfil precisa de um link de acesso válido.');
+          if (!result.saved) {
             return sendJSON(request, response, 409, {
               error: 'O perfil foi atualizado em outro aparelho. Carregue a versão atual antes de salvar.',
-              ...profileResponse(current),
+              ...profileResponse(result.row, cloud, maxBodyBytes),
             });
           }
-          return sendJSON(request, response, 200, profileResponse(current));
+          return sendJSON(request, response, 200, profileResponse(result.row, cloud, maxBodyBytes));
         }
         throw new RequestError(404, 'Endereço não encontrado.');
       }
       await serveStatic(request, response, url.pathname, staticPath);
     } catch (error) {
       if (response.headersSent || response.destroyed) { response.destroy(); return; }
-      const status = error instanceof RequestError ? error.status : 500;
+      const status = error instanceof RequestError ? error.status : error instanceof StorageUnavailableError ? 503 : 500;
       if (status === 500) console.error('[finance-server] Não foi possível concluir uma solicitação.');
       sendJSON(request, response, status, { error: status === 500 ? 'Não foi possível concluir esta ação. Tente novamente.' : error.message });
     }
@@ -247,7 +243,7 @@ export function createFinanceServer({
   server.keepAliveTimeout = 5_000;
   server.maxRequestsPerSocket = 1_000;
   let closed = false;
-  server.on('close', () => { if (!closed) { closed = true; database.close(); } });
+  server.on('close', () => { if (!closed) { closed = true; store.close(); } });
   return server;
 }
 
@@ -260,7 +256,8 @@ export async function startServer({ host = process.env.HOST ?? '127.0.0.1', port
   return server;
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+// Vercel imports the native server and captures listen() during module startup.
+if (process.env.VERCEL === '1' || (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url)) {
   const host = process.env.HOST ?? '127.0.0.1';
   try {
     const server = await startServer();

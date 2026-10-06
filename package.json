@@ -4,9 +4,22 @@
   "private": true,
   "type": "module",
   "description": "Controle financeiro pessoal com perfis e sincronização entre aparelhos.",
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
-    "start": "node server.mjs",
-    "test": "node --test tests/*.test.mjs"
+    "start": "node --env-file-if-exists=.env.local server.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "db:migrate": "node --env-file-if-exists=.env.local scripts/migrate.mjs",
+    "db:check": "node --env-file-if-exists=.env.local scripts/check-database.mjs",
+    "db:import:check": "node --env-file-if-exists=.env.local scripts/import-sqlite.mjs --check",
+    "db:import": "node --env-file-if-exists=.env.local scripts/import-sqlite.mjs --apply",
+    "publish:prepare": "node scripts/prepare-deploy.mjs"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "1.2.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.5.8"
   }
 }

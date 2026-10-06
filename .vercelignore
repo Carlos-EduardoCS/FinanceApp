@@ -1,0 +1,13 @@
+data/
+backups/
+*.sqlite
+*.sqlite-*
+.env
+.env.*
+.cache/
+work/
+tmp/
+tests/
+VERIFICACAO.md
+iniciar.cmd
+conectar-vercel.cmd

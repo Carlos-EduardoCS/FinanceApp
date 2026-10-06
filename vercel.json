@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["gru1"],
+  "functions": {
+    "server.mjs": {
+      "includeFiles": "dist/**",
+      "excludeFiles": "{data/**,backups/**,.env*,.cache/**,work/**,tests/**,scripts/**}",
+      "maxDuration": 30
+    }
+  }
+}
