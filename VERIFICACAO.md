@@ -91,3 +91,37 @@ O cliente foi verificado para limites de tamanho informados pelo servidor e para
 A preparação para publicação copia uma lista de arquivos da aplicação para uma pasta nova, sem banco local, backups ou credenciais. O teste confirmou que arquivos privados e sobras de uma publicação anterior não entram no novo conjunto. O empacotador Node da Vercel foi executado nessa pasta limpa e produziu uma função Node.js 24 com os arquivos da interface e o armazenamento Neon, sem arquivos privados. Isso verifica o pacote; o roteamento e a conexão em uma implantação real ainda precisam ser conferidos.
 
 **Limite da verificação:** a conta Vercel pôde ser consultada, mas a criação do projeto pela conexão disponível foi recusada com erro 403 de permissão. A tentativa de login não gerou credenciais no computador. O arquivo `conectar-vercel.cmd` permite concluir essa etapa diretamente pelo usuário. Não houve conexão com um Neon real, transferência de perfis de uso ou publicação nesta etapa. Os passos estão em `PUBLICACAO.md`.
+
+## Vínculo e primeira implantação real, em 6 de outubro de 2026
+
+O acesso concluído pelo usuário foi confirmado pela CLI. O projeto `carlos-eduardocs/finance-app` foi criado e vinculado à pasta FinanceApp, no plano Vercel Hobby, com Node.js 24. Os 63 testes automáticos passaram novamente na revisão.
+
+A primeira implantação com preset Other falhou porque a plataforma procurou a função dentro de `api/`. A configuração foi corrigida com `"framework": "node"`. A prévia `https://finance-n9k7rybn7-carlos-eduardocs.vercel.app` passou a READY e o build confirmou `server.mjs` como entrada. O teste de preparação limpa passou após essa mudança. A prévia mantém a proteção padrão da Vercel.
+
+A criação do banco `finance-app-db`, solicitada no plano `free_v3`, região `gru1`, com autenticação adicional desativada, parou em `integration_terms_acceptance_required`. O titular precisa aceitar os termos antes de a integração provisionar o banco. Nenhum perfil financeiro de uso foi transferido nesta etapa. A migração de estrutura e a verificação de salvamento real permanecem pendentes.
+
+As consultas de HTTP autenticado à prévia expiraram (30 s e 45 s). As consultas sem autenticação alcançaram a proteção padrão com redirecionamento 302. Os registros de requisição mostraram respostas 500 na camada estática, sem registros de execução da função; isso não comprova erro nas rotas da aplicação. A CLI 62.4 também repassou indevidamente `--global-config` ao curl externo. A alternativa de criar um link temporário de acesso foi recusada pela revisão automática por ampliar o acesso à prévia, e não foi executada. A verificação completa de páginas, API e salvamento publicado continua pendente.
+
+O aplicativo local permaneceu disponível, com `/api/health` retornando 200 e `{ "ok": true }`. Os arquivos `.env.local`, `.cache/vercel/auth.json`, `data/` e `work/` continuam excluídos do Git. Nenhuma regra de proteção foi removida.
+
+## Publicação e Neon reais, em 7 de outubro de 2026
+
+O titular concluiu os termos do Neon. O recurso `finance-app-db` foi provisionado no plano Free (`free_v3`), na região `gru1`, e a migração de estrutura e a verificação de conexão foram concluídas sem registros de exemplo no banco principal.
+
+Após autorização específica, foi criado o banco lógico `finance_app_preview`, no mesmo recurso Neon, com uma credencial exclusiva. A tentativa de ler a tabela principal com essa credencial foi recusada com código PostgreSQL 42501. As 15 variáveis de banco usadas pela integração foram separadas por ambiente: Preview somente com a conexão de testes, produção e desenvolvimento preservados. As variáveis de Preview foram armazenadas como Secret, sem valores em comandos, documentação ou Git.
+
+A inicialização hospedada exigiu um ajuste adicional: aguardar o callback de `listen()` durante a importação impedia o carregamento, e a tentativa de exportar uma instância HTTP ainda não respondeu corretamente na plataforma. A versão final exporta diretamente o listener assíncrono de requisições, sem escutar uma porta durante a importação. O runtime nativo da Vercel cuida da porta. O novo teste isolado confirma importação sem `listen()`, página e módulos com MIME correto, HEAD, cabeçalhos de segurança, API privada e recusa de armazenamento local na nuvem sem configuração de banco.
+
+Os **64 testes automáticos passaram** após a correção final. A prévia protegida `https://finance-ah6ks8bv8-carlos-eduardocs.vercel.app` respondeu 200 para página, JavaScript, CSS e `/api/health`. A verificação HTTP usou a autorização OIDC existente; nenhum link temporário de compartilhamento foi criado e a proteção da prévia permaneceu ativa.
+
+Na API real do Preview, um perfil fictício foi criado com salário de R$ 3.000,00 (201), recebeu despesa paga de R$ 1.200,00 (200) e apresentou saldo de R$ 1.800,00. Um segundo cliente carregou a mesma revisão e os mesmos dados; uma gravação antiga recebeu 409; acesso sem chave recebeu 401; outro perfil de mesmo nome permaneceu independente. A leitura direta do banco de testes confirmou somente o hash da chave, sem o token original no registro. Durante esse teste, o banco principal continuou vazio.
+
+No navegador da prévia, foram conferidos boas-vindas, nome e salário, exibição do loader, resumo, inclusão de despesa e status Sincronizado. Após recarregar e retornar ao perfil, os valores continuaram salvos, com uma única entrada de salário. A captura `finance-app-preview.jpg` usa somente dados fictícios do ambiente de testes.
+
+A conferência final encontrou **seis perfis locais**, em vez dos cinco da primeira leitura. O servidor local foi identificado pela porta, executável e comando, e pausado antes da transferência. A migração criou um backup SQLite consistente, importou os seis registros em uma operação e verificou seis idênticos, zero novos e zero conflitos. IDs, hashes e revisões foram preservados. O original e o backup em `data/backups/` continuam no computador. O servidor local foi reiniciado com Neon e `/api/health` respondeu 200.
+
+A produção `dpl_4ySxxLqQp1iNVqKhHKrgyFTW9pYf` foi publicada a partir de uma pasta limpa, sem banco local ou credenciais. O endereço definitivo [FinanceApp](https://finance-app-tau-mauve.vercel.app) respondeu publicamente 200 para boas-vindas, os cinco módulos JavaScript, CSS e `/api/health` com `{ "ok": true }`. Sem chave, `/api/profile` respondeu 401; pedidos ao SQLite local e ao arquivo de ambiente foram recusados (404 e 403).
+
+As etapas anteriores deste arquivo descrevem o estado de cada revisão na época. As pendências de termos, provisionamento, conexão, testes publicados e transferência registradas anteriormente foram resolvidas nesta etapa. Não houve mudança para planos pagos.
+
+O link pessoal de um perfil local existente também foi carregado no domínio definitivo pelo navegador. O app recuperou os dados do Neon, removeu a chave da barra de endereço, manteve uma única entrada de salário e apresentou o mesmo resumo do acesso local. Nenhuma despesa ou salário fictício foi acrescentado a esse perfil. O navegador passou a lembrar o acesso no novo domínio.

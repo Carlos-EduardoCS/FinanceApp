@@ -2,17 +2,20 @@
 
 O código foi atualizado diretamente nesta pasta. Ele mantém os perfis sem senha, os links pessoais, as regras financeiras e as animações existentes. A hospedagem e a conexão com o banco exigem uma conta Vercel autorizada e um banco Neon conectado ao projeto.
 
-## Estado desta preparação
+## Estado confirmado em 7 de outubro de 2026
 
-- Implementado: driver oficial Neon, consultas parametrizadas, atualização por revisão, respostas sem dados de credenciais e verificação real do banco em `/api/health`.
-- Implementado: migração SQLite → PostgreSQL, com cópia de segurança consistente e preservação dos hashes de acesso e das revisões.
-- Verificado: 63 testes, incluindo o driver Neon executando consultas em PostgreSQL em memória e a preparação de arquivos para publicação.
-- Pendente: autorização efetiva da ferramenta de publicação, criação e vínculo do projeto, provisionamento do Neon, verificação da conexão real e publicação. A tentativa de login não gerou credenciais no computador; a conexão disponível continua recusando a criação do projeto com erro 403.
-- Nenhum dado financeiro de uso foi enviado ao Neon nesta preparação.
+- Endereço de uso: [FinanceApp](https://finance-app-tau-mauve.vercel.app).
+- Projeto Vercel `carlos-eduardocs/finance-app`, plano Hobby, Node.js 24 e função em São Paulo (`gru1`).
+- Neon `finance-app-db` no plano Free, conectado e com a tabela `finance_profiles` preparada. Os termos foram aceitos pelo titular.
+- Produção e desenvolvimento usam o banco principal. Preview usa o banco lógico separado `finance_app_preview` e uma credencial própria, guardada de forma privada. Essa credencial não consegue ler os perfis principais.
+- As configurações de banco de Preview foram separadas das de produção e armazenadas como Secret. Nenhum link público de acesso à prévia foi criado.
+- Verificados 64 testes automáticos e o fluxo na prévia real: cadastro com salário, despesa, saldo, leitura em outro cliente, conflito de revisão e acesso privado. Página, arquivos e `/api/health` também responderam corretamente no endereço definitivo, sem autenticação Vercel.
+- Migrados os seis perfis locais encontrados na leitura final. A verificação posterior confirmou seis perfis idênticos, nenhum novo e nenhum conflito. IDs, hashes de acesso e revisões foram preservados, com o SQLite original e uma cópia consistente mantidos no computador.
+- O servidor local foi reiniciado com Neon e continua em `http://127.0.0.1:4173/`. Ele usa o mesmo banco da versão de produção.
 
 ## Conectar as contas e o banco
 
-Use o plano pessoal gratuito da Vercel e selecione o plano Free do Neon. Não é necessário informar cartão para o fluxo gratuito; se a plataforma apresentar contratação ou mudança de plano, confira antes de aceitar.
+As contas e o banco já estão conectados, nos planos Hobby e Free. Os comandos desta seção documentam a instalação; não recrie o recurso existente para publicar uma nova versão.
 
 No terminal nesta pasta, com Node.js 24:
 
@@ -21,12 +24,12 @@ npm ci
 npx vercel login
 npx vercel link --yes --scope carlos-eduardocs --project finance-app
 npx vercel integration guide neon
-npx vercel integration add neon --scope carlos-eduardocs
+npx vercel integration add neon --scope carlos-eduardocs --name finance-app-db --plan free_v3 -m region=gru1 -m auth=false
 ```
 
 Para concluir o acesso usado pelo Codex, abra `conectar-vercel.cmd` nesta pasta e complete **Allow Access** no navegador. Aguarde a mensagem **Acesso concluído** na janela. Esse arquivo guarda o acesso privado em `.cache/vercel`, excluído do Git e da publicação. Não cria o banco nem publica o app sozinho. Os comandos manuais acima usam o acesso padrão da CLI; o Codex usa a mesma CLI com `--global-config .cache/vercel`.
 
-Conecte o banco ao projeto `finance-app`. A integração pode solicitar autorização no navegador. Escolha uma região disponível próxima à região da função, configurada em São Paulo (`gru1`). Se Neon não oferecer uma região próxima no plano escolhido, ajuste `regions` em `vercel.json` para aproximar o servidor do banco.
+O titular já aceitou os termos do Neon e o recurso foi provisionado na região `gru1`. A integração mantém a autenticação adicional Neon desativada; o app usa seus próprios links pessoais.
 
 Também é possível criar o banco em **Storage → Create Database → Neon**, no painel da Vercel, e conectá-lo ao mesmo projeto.
 
@@ -49,7 +52,7 @@ npm run db:check
 
 O primeiro comando cria a tabela `finance_profiles` se ela ainda não existe; não adiciona exemplos. O segundo confirma que o banco e a tabela podem ser acessados. Uma falha preserva o SQLite local e não muda automaticamente para outro armazenamento.
 
-Para prévias de teste, use uma branch separada do Neon com dados fictícios. Configure a conexão de desenvolvimento/prévia para essa branch e a conexão de produção para o banco da família.
+O ambiente de testes atual usa um banco lógico separado, `finance_app_preview`, no mesmo recurso Neon Free, com usuário exclusivo. Todas as variáveis de banco de Preview apontam para esse banco; produção e desenvolvimento continuam com o banco principal. As credenciais locais de teste ficam em `.env.preview.local`, excluído do Git. Não substitua variáveis compartilhadas por meio de uma atualização que alcance todos os ambientes. Para separar um ambiente, use `vercel env add NOME preview --force` com o valor por stdin e confira os destinos antes de publicar.
 
 ## Levar os perfis existentes para a nuvem
 
@@ -75,7 +78,7 @@ Cada perfil deve caber em aproximadamente 4 MB para sincronizar pela Vercel. Est
 
 ## Publicar e conferir
 
-Sem um frontend separado, a Vercel identifica `server.mjs` como servidor HTTP nativo. `vercel.json` inclui `dist/` no pacote da função. Não configure apenas `dist/` como saída de um site estático, pois o app precisa da API para salvar os dados.
+O preset `"framework": "node"` em `vercel.json` seleciona o servidor HTTP nativo. Na hospedagem, `server.mjs` exporta o listener de requisições como função padrão; a Vercel cuida da porta. A importação não chama nem aguarda `listen()`. O preset Other não reconheceu a configuração na implantação real. `vercel.json` inclui `dist/` no pacote da função. Não configure apenas `dist/` como saída de um site estático, pois o app precisa da API para salvar os dados.
 
 Prepare uma pasta limpa para cada publicação:
 
@@ -88,7 +91,7 @@ O comando mostra o caminho de uma nova pasta em `work/`, contendo apenas os arqu
 Primeiro publique uma prévia para verificação:
 
 ```text
-npx vercel deploy "CAMINHO-MOSTRADO-PELO-COMANDO" --scope carlos-eduardocs
+npx vercel deploy "CAMINHO-MOSTRADO-PELO-COMANDO" --target preview --scope carlos-eduardocs
 ```
 
 Confirme a resposta `{ "ok": true }` em `/api/health`. Na prévia com banco de teste, crie um perfil fictício com salário de R$ 3.000,00, registre uma despesa de R$ 1.200,00 e abra seu link pessoal em outro aparelho: o saldo deve ser R$ 1.800,00. Faça uma edição e confirme que ambos carregam a nova versão.

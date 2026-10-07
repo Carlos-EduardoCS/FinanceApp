@@ -77,28 +77,46 @@ test('Neon driver and financial API execute real PostgreSQL queries without an e
     assert.equal((await store.getByToken(tokenHash)).revision, 2);
   });
 
-  await t.test('native cloud API saves initial salary, expenses and personal access across two server instances', async () => {
-    const first = await startServer({ cloud: true, store, host: '127.0.0.1', port: 0 });
-    const second = await startServer({ cloud: true, store: createNeonStore(DATABASE_URL), host: '127.0.0.1', port: 0 });
+  await t.test('native cloud financial API saves salary and expenses across authenticated server instances', async () => {
+    const userId = 'neon-api-user';
+    // Real Better Auth and cookie validation are exercised in server.test.mjs. This
+    // fixture isolates the real Neon financial driver without opening an external PG socket.
+    const authentication = () => ({
+      session: async request => request.headers.cookie === 'test-session=neon-owner' ? { user: { id: userId } } : null,
+      health: async () => {}, close: async () => {},
+    });
+    const first = await startServer({ cloud: true, store, authentication: authentication(), host: '127.0.0.1', port: 0 });
+    const second = await startServer({ cloud: true, store: createNeonStore(DATABASE_URL), authentication: authentication(), host: '127.0.0.1', port: 0 });
     try {
       const firstURL = `http://127.0.0.1:${first.address().port}`;
       const secondURL = `http://127.0.0.1:${second.address().port}`;
-      const response = await fetch(`${firstURL}/api/profiles`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Família teste', initialSalary: { amount: 300000, date: '2026-10-06' } }) });
+      const headers = { Cookie: 'test-session=neon-owner', 'X-Finance-Account': userId, 'Content-Type': 'application/json' };
+      assert.equal((await fetch(`${firstURL}/api/profile`, { headers })).status, 404);
+      const setup = { name: 'Família teste', initialSalary: { amount: 300000, date: '2026-10-06' } };
+      const response = await fetch(`${firstURL}/api/profiles`, { method: 'POST', headers: { ...headers, Origin: firstURL }, body: JSON.stringify(setup) });
       assert.equal(response.status, 201);
       const created = await response.json();
       assert.equal(created.limits.maxBodyBytes, 4_000_000);
-      const headers = { Authorization: `Bearer ${created.accessToken}`, 'Content-Type': 'application/json' };
+      assert.equal(Object.hasOwn(created, 'accessToken'), false);
+      const retry = await fetch(`${secondURL}/api/profiles`, { method: 'POST', headers: { ...headers, Origin: secondURL }, body: JSON.stringify(setup) });
+      assert.equal(retry.status, 200);
+      assert.deepEqual((await retry.json()).profile, created.profile);
       const restored = await fetch(`${secondURL}/api/profile`, { headers }).then(result => result.json());
       assert.deepEqual(restored.profile, created.profile);
       addTransaction(restored.profile, { description: 'Mercado', type: 'expense', amount: 120000, date: '2026-10-06', status: 'paid', categoryId: restored.profile.categories.find(category => category.type === 'expense').id });
-      const saved = await fetch(`${secondURL}/api/profile`, { method: 'PUT', headers, body: JSON.stringify({ profile: restored.profile, revision: restored.revision }) });
+      const saved = await fetch(`${secondURL}/api/profile`, { method: 'PUT', headers: { ...headers, Origin: secondURL }, body: JSON.stringify({ profile: restored.profile, revision: restored.revision }) });
       assert.equal(saved.status, 200);
       const latest = await fetch(`${firstURL}/api/profile`, { headers }).then(result => result.json());
       assert.equal(latest.revision, 2);
       assert.equal(latest.profile.transactions.length, 2);
       assert.equal(getMonthSummary(latest.profile, '2026-10').balance, 180000);
-      assert.equal((await fetch(`${firstURL}/api/profile`, { method: 'PUT', headers, body: JSON.stringify({ profile: created.profile, revision: 1 }) })).status, 409);
+      assert.equal((await fetch(`${firstURL}/api/profile`, { method: 'PUT', headers: { ...headers, Origin: firstURL }, body: JSON.stringify({ profile: created.profile, revision: 1 }) })).status, 409);
       assert.equal((await fetch(`${firstURL}/api/profile`)).status, 401);
+      assert.equal((await fetch(`${firstURL}/api/profile`, { headers: { Authorization: `Bearer ${'a'.repeat(43)}` } })).status, 401);
+      const oversized = await fetch(`${firstURL}/api/profile`, { method: 'PUT', headers: { ...headers, Origin: firstURL },
+        body: JSON.stringify({ profile: { ...created.profile, oversized: 'x'.repeat(4_000_000) }, revision: 2 }) });
+      assert.equal(oversized.status, 413);
+      assert.equal((await fetch(`${firstURL}/api/profile`, { headers }).then(result => result.json())).revision, 2);
       unavailable = true;
       const health = await fetch(`${firstURL}/api/health`);
       assert.equal(health.status, 503);
@@ -109,7 +127,6 @@ test('Neon driver and financial API execute real PostgreSQL queries without an e
       await Promise.all([first, second].map(server => new Promise(resolve => server.close(resolve))));
     }
   });
-
   await t.test('migration snapshot includes WAL records and re-import preserves ownership and revisions', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'finance-import-'));
     const source = join(directory, 'financas.sqlite');

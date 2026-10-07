@@ -60,7 +60,7 @@ No celular, acesse `http://IP-DO-COMPUTADOR:4173`, substituindo `IP-DO-COMPUTADO
 
 ## Publicação e armazenamento
 
-O código está preparado para **Vercel + Neon PostgreSQL**. Na Vercel, o servidor grava os perfis no Neon por uma conexão configurada apenas no servidor. A interface mantém o cadastro por nome e salário e o acesso por link pessoal. Confira os passos e o estado da publicação em [PUBLICACAO.md](PUBLICACAO.md).
+O aplicativo está publicado em [FinanceApp](https://finance-app-tau-mauve.vercel.app), com **Vercel + Neon PostgreSQL**. Os seis perfis locais foram transferidos com os links de acesso preservados e cópia de segurança mantida. Na Vercel, o servidor grava os perfis no Neon por uma conexão configurada apenas no servidor. A interface mantém o cadastro por nome e salário e o acesso por link pessoal. Confira os passos e o estado da publicação em [PUBLICACAO.md](PUBLICACAO.md).
 
 Sem `DATABASE_URL`, o computador continua usando `data/financas.sqlite`. Essa pasta deve permanecer entre reinícios e novas versões. Na Vercel, a conexão Neon é obrigatória: uma configuração ausente ou uma falha no banco não cria outro banco local temporário. As credenciais, o banco SQLite e seus backups ficam fora do Git e do envio à Vercel.
 
@@ -89,7 +89,7 @@ npm start
 npm test
 ```
 
-Os testes cobrem as regras financeiras, comunicação, animações, separação de perfis, conflitos entre aparelhos, persistência e preparação de arquivos para publicação. O driver Neon é testado com PostgreSQL em memória, incluindo migração, cópia de segurança e recusa de sobrescrita de dados mais recentes. Nenhum teste altera perfis de uso. Na última verificação, os **63 testes automáticos passaram**. Esses testes não substituem a verificação final de uma conexão Neon e uma implantação reais.
+Os testes cobrem as regras financeiras, comunicação, animações, separação de perfis, conflitos entre aparelhos, persistência e preparação de arquivos para publicação. O driver Neon é testado com PostgreSQL em memória, incluindo migração, cópia de segurança e recusa de sobrescrita de dados mais recentes. Nenhum teste altera perfis de uso. Na última verificação, os **64 testes automáticos passaram**. Também foram conferidos a conexão Neon real e o fluxo de cadastro, salário, despesa e sincronização na prévia, além da página e da saúde da API no endereço definitivo.
 
 Os resultados e os fluxos conferidos desta entrega estão em [VERIFICACAO.md](VERIFICACAO.md).
 

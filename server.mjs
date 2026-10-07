@@ -1,11 +1,12 @@
 import { createServer } from 'node:http';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createEmptyState, findOrCreateProfile, validateProfile, addTransaction } from './dist/model.mjs';
 import { createProfileStore } from './storage/index.mjs';
 import { StorageUnavailableError } from './storage/errors.mjs';
+import { createAuthentication } from './storage/auth.mjs';
 
 const PROJECT_DIR = dirname(fileURLToPath(import.meta.url));
 // A 12 MB backup still fits after the client wraps its profile and revision in JSON.
@@ -26,6 +27,7 @@ const MIME = {
   '.ico': 'image/x-icon',
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
 };
 
 class RequestError extends Error {
@@ -106,12 +108,6 @@ async function readJSON(request, maximum) {
   }
 }
 
-function tokenHash(request) {
-  const match = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(request.headers.authorization ?? '');
-  if (!match) throw new RequestError(401, 'Este perfil precisa de um link de acesso válido.');
-  return createHash('sha256').update(match[1]).digest('hex');
-}
-
 function profileResponse(row, cloud, maximum) {
   const profile = JSON.parse(row.data);
   if (cloud && Buffer.byteLength(JSON.stringify(profile)) > maximum - 1_024) {
@@ -165,6 +161,9 @@ export function createFinanceServer({
   maxBodyBytes = cloud ? CLOUD_MAX_BODY_BYTES : MAX_BODY_BYTES,
   databaseURL = process.env.DATABASE_URL || process.env.POSTGRES_URL || '',
   store = createProfileStore({ dataDir, databaseURL, cloud }),
+  authSecret = process.env.BETTER_AUTH_SECRET,
+  authBaseURL = process.env.BETTER_AUTH_URL,
+  authentication = createAuthentication({ dataDir, databaseURL, cloud, secret: authSecret, baseURL: authBaseURL }),
 } = {}) {
   const staticPath = resolve(staticDir);
 
@@ -173,14 +172,57 @@ export function createFinanceServer({
     try {
       const url = new URL(request.url, 'http://localhost');
       if (url.pathname.startsWith('/api/')) {
+        const origin = authBaseURL || (cloud && process.env.VERCEL_URL
+          ? `https://${process.env.VERCEL_URL}` : `http://${request.headers.host}`);
+        const requireSameOrigin = () => {
+          if (request.headers.origin !== new URL(origin).origin) {
+            throw new RequestError(403, 'Abra esta ação pelo próprio aplicativo e tente novamente.');
+          }
+        };
+        const requireAccount = async () => {
+          if (!request.headers.cookie) throw new RequestError(401, 'Entre com seu e-mail e senha para continuar.');
+          const session = await authentication.session(request, origin);
+          if (!session?.user?.id) throw new RequestError(401, 'Sua sessão terminou. Entre novamente.');
+          if (request.headers['x-finance-account'] !== session.user.id) {
+            throw new RequestError(401, 'A conta aberta mudou em outra aba. Entre novamente para continuar.');
+          }
+          return session.user.id;
+        };
+        if (url.pathname.startsWith('/api/auth/')) {
+          const allowed = ['/api/auth/sign-up/email', '/api/auth/sign-in/email',
+            '/api/auth/sign-out', '/api/auth/get-session', '/api/auth/change-password', '/api/auth/ok'];
+          if (!allowed.includes(url.pathname)) throw new RequestError(404, 'Endereço não encontrado.');
+          if (!['GET', 'HEAD'].includes(request.method)) requireSameOrigin();
+          if (Number(request.headers['content-length']) > 16_384) throw new RequestError(413, 'Os dados de acesso ultrapassam o tamanho permitido.');
+          return await authentication.handle(request, response, origin);
+        }
         if (url.search) throw new RequestError(400, 'Este endereço não aceita parâmetros na URL.');
         if (url.pathname === '/api/health') {
           methodAllowed(request, response, ['GET', 'HEAD']);
           await store.health();
+          await authentication.health(origin);
           return sendJSON(request, response, 200, { ok: true });
+        }
+        if (url.pathname === '/api/profile/claim') {
+          methodAllowed(request, response, ['POST']);
+          requireSameOrigin();
+          const userId = await requireAccount();
+          const body = await readJSON(request, Math.min(maxBodyBytes, 16_384));
+          objectWithFields(body, ['legacyToken']);
+          if (typeof body.legacyToken !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(body.legacyToken)) {
+            throw new RequestError(400, 'Não foi possível reconhecer seu perfil antigo.');
+          }
+          const hash = createHash('sha256').update(body.legacyToken).digest('hex');
+          const result = await store.claimForUser(hash, userId);
+          if (!result.claimed || !result.row) throw new RequestError(422, 'Não foi possível vincular este histórico. Ele pode já estar associado a uma conta.');
+          return sendJSON(request, response, 200, profileResponse(result.row, cloud, maxBodyBytes));
         }
         if (url.pathname === '/api/profiles') {
           methodAllowed(request, response, ['POST']);
+          requireSameOrigin();
+          const userId = await requireAccount();
+          const existing = await store.getByUser(userId);
+          if (existing) return sendJSON(request, response, 200, profileResponse(existing, cloud, maxBodyBytes));
           const body = await readJSON(request, maxBodyBytes);
           objectWithFields(body, ['name', 'initialSalary'], ['initialSalary']);
           const initialSalary = Object.hasOwn(body, 'initialSalary') ? validateInitialSalary(body.initialSalary) : null;
@@ -197,16 +239,15 @@ export function createFinanceServer({
             profile = validateProfile(profile);
           }
           catch (error) { throw new RequestError(400, error.message); }
-          const accessToken = randomBytes(32).toString('base64url');
-          const hash = createHash('sha256').update(accessToken).digest('hex');
-          await store.insert(profile, hash);
-          return sendJSON(request, response, 201, { profile, revision: 1, accessToken, ...(cloud ? { limits: { maxBodyBytes } } : {}) });
+          const result = await store.insertForUser(profile, userId);
+          return sendJSON(request, response, result.created ? 201 : 200, profileResponse(result.row, cloud, maxBodyBytes));
         }
         if (url.pathname === '/api/profile') {
           methodAllowed(request, response, ['GET', 'HEAD', 'PUT']);
-          const hash = tokenHash(request);
-          const row = await store.getByToken(hash);
-          if (!row) throw new RequestError(401, 'Este perfil precisa de um link de acesso válido.');
+          if (request.method === 'PUT') requireSameOrigin();
+          const userId = await requireAccount();
+          const row = await store.getByUser(userId);
+          if (!row) throw new RequestError(404, 'Complete seu nome e salário para começar.');
           if (request.method !== 'PUT') return sendJSON(request, response, 200, profileResponse(row, cloud, maxBodyBytes));
           const body = await readJSON(request, maxBodyBytes);
           objectWithFields(body, ['profile', 'revision']);
@@ -214,12 +255,12 @@ export function createFinanceServer({
           let profile;
           try { profile = validateProfile(body.profile); }
           catch (error) { throw new RequestError(400, error.message); }
-          if (profile.id !== row.id) throw new RequestError(403, 'Este link não pode alterar outro perfil.');
+          if (profile.id !== row.id) throw new RequestError(403, 'Sua conta não pode alterar outro perfil.');
           if (cloud && Buffer.byteLength(JSON.stringify(profile)) > maxBodyBytes - 1_024) {
             throw new RequestError(413, 'Este perfil ultrapassa o tamanho permitido para sincronização. Exporte um backup antes de reduzir os registros.');
           }
-          const result = await store.update(profile, hash, body.revision);
-          if (!result.row) throw new RequestError(401, 'Este perfil precisa de um link de acesso válido.');
+          const result = await store.updateForUser(profile, userId, body.revision);
+          if (!result.row) throw new RequestError(401, 'Entre novamente para acessar seu perfil.');
           if (!result.saved) {
             return sendJSON(request, response, 409, {
               error: 'O perfil foi atualizado em outro aparelho. Carregue a versão atual antes de salvar.',
@@ -243,7 +284,7 @@ export function createFinanceServer({
   server.keepAliveTimeout = 5_000;
   server.maxRequestsPerSocket = 1_000;
   let closed = false;
-  server.on('close', () => { if (!closed) { closed = true; store.close(); } });
+  server.on('close', () => { if (!closed) { closed = true; store.close(); authentication.close().catch(() => {}); } });
   return server;
 }
 
@@ -256,8 +297,11 @@ export async function startServer({ host = process.env.HOST ?? '127.0.0.1', port
   return server;
 }
 
-// Vercel imports the native server and captures listen() during module startup.
-if (process.env.VERCEL === '1' || (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url)) {
+// Vercel invokes the native request listener directly; it owns the listening socket.
+const cloudServer = process.env.VERCEL === '1' ? createFinanceServer() : null;
+export default cloudServer?.listeners('request')[0] ?? null;
+
+if (process.env.VERCEL !== '1' && process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const host = process.env.HOST ?? '127.0.0.1';
   try {
     const server = await startServer();

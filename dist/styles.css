@@ -21,7 +21,7 @@
   --shadow: 0 24px 90px rgba(0, 0, 0, .18);
   --radius: 16px;
   --sidebar-width: 252px;
-  font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: "Poppins", system-ui, sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -97,9 +97,27 @@ body[data-theme="light"] .welcome-title { background-image: linear-gradient(105d
 .welcome-form .input-help { margin-top: 0; font-size: 13px; line-height: 1.6; }
 .welcome-form .primary-button { width: 100%; min-height: 53px; margin-top: 22px; font-size: 16px; }
 .welcome-footer { margin: 25px 0 0; font-size: 12px; line-height: 1.6; color: var(--muted); }
-.saved-profiles { border-top: 1px solid var(--line-soft); margin-top: 23px; padding-top: 18px; text-align: left; }
-.saved-profiles > p { margin-bottom: 10px; font-size: 12px; color: var(--muted); }
-.saved-profiles .profile-pill { padding: 9px 11px; min-height: 54px; border: 1px solid var(--line); border-radius: 10px; margin-top: 8px; }
+.auth-mode { margin-top: 27px; width: 100%; }
+.auth-mode .segment { flex: 1; }
+.auth-form { display: flex; flex-direction: column; gap: 22px; margin-top: 27px; }
+.auth-form .primary-button { margin-top: 0; }
+.auth-form .welcome-back { margin-top: -16px; }
+.password-field { position: relative; display: block; }
+.password-field input { padding-right: 83px !important; }
+.password-toggle { position: absolute; right: 5px; top: 5px; bottom: 5px; min-width: 72px; padding: 8px; border: 0; border-radius: 6px; color: var(--gold); background: transparent; font-size: 12px; font-weight: 600; }
+.password-toggle:hover { background: var(--gold-soft); }
+.legacy-profiles { display: grid; gap: 10px; margin-top: 28px; }
+.legacy-profile { width: 100%; justify-content: flex-start; min-height: 72px; padding: 14px; text-align: left; }
+.legacy-profile > .icon:first-child { color: var(--gold); }
+.legacy-profile > .icon:last-child { margin-left: auto; }
+.legacy-profile > span { display: grid; gap: 3px; }
+.legacy-profile strong { font-size: 15px; }
+.legacy-profile small { color: var(--muted); font-size: 12px; font-weight: 400; }
+.legacy-help { margin-top: 20px; text-align: left; }
+.legacy-new { width: 100%; margin-top: 24px; }
+.account-session { border-top: 1px solid var(--line-soft); margin-top: 25px; padding-top: 22px; }
+.account-session .secondary-button { margin-top: 17px; }
+
 
 /* Three champagne-gold dots between the name form and the personal overview. */
 .transition-screen { position: fixed; z-index: 80; inset: 0; display: grid; align-items: center; justify-items: center; width: 100%; min-height: 100vh; min-height: 100dvh; padding: 46px 28px; overflow: auto; isolation: isolate; background: var(--bg); color: var(--text); }
@@ -159,6 +177,35 @@ textarea { resize: vertical; min-height: 94px; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
 .full-width { grid-column: 1 / -1; }
 .form-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+
+
+/* Floating labels share a warm gold underline across every form. */
+.input-container { position: relative; width: 100%; min-width: 0; padding-top: 21px; margin: 0; font-weight: 400; }
+.input-container > input, .input-container > select, .input-container > textarea { width: 100%; min-height: 49px; padding: 11px 0 !important; border: 0; border-bottom: 2px solid var(--line); border-radius: 0; background: transparent; box-shadow: none; color: var(--text); font-size: 15px; line-height: 1.6; outline: none; }
+.input-container > input::placeholder, .input-container > textarea::placeholder { opacity: 0; transition: opacity .2s ease; }
+.input-container > input:focus::placeholder, .input-container > textarea:focus::placeholder { opacity: .65; }
+.input-container > .label { position: absolute; top: 33px; left: 0; right: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 15px; font-weight: 400; line-height: 1.6; pointer-events: none; transform-origin: left top; transition: top .3s ease, font-size .3s ease, color .3s ease; }
+.input-container > .underline { position: absolute; bottom: 0; left: 0; height: 2px; width: 100%; background: linear-gradient(90deg, var(--gold), var(--gold-hover)); transform: scaleX(0); transform-origin: left; transition: transform .3s ease; }
+.input-container:focus-within > .label, .input-container.fixed-label > .label, .input-container:has(input:not(:placeholder-shown)) > .label, .input-container:has(textarea:not(:placeholder-shown)) > .label, .input-container:has(input:autofill) > .label { top: 0; font-size: 11px; color: var(--gold); }
+.input-container:focus-within > .underline, .input-container:has(input:not(:placeholder-shown)) > .underline, .input-container:has(textarea:not(:placeholder-shown)) > .underline { transform: scaleX(1); }
+.input-container > input:hover, .input-container > select:hover, .input-container > textarea:hover { border-bottom-color: var(--subtle); }
+.input-container > input:focus-visible, .input-container > select:focus-visible, .input-container > textarea:focus-visible { outline: none; }
+.input-container > input[readonly] { color: var(--muted); }
+.input-container.with-icon > input { padding-left: 38px !important; }
+.input-container.with-icon > .label { left: 38px; }
+.input-wrap .input-icon, .input-wrap > .icon, .search-field > .icon { top: 45px; left: 0; }
+.welcome-form .input-wrap .input-icon { left: 0; }
+.password-field .input-container > input { padding-right: 83px !important; }
+.password-toggle { top: 23px; bottom: 2px; }
+.month-picker { width: 190px; align-items: flex-end; }
+.month-picker > .icon { margin-bottom: 15px; }
+.month-picker > .input-container { flex: 1; }
+.month-picker .input-container > input { font-size: 12px; }
+.input-container > input[type="color"] { padding: 8px 0 !important; cursor: pointer; }
+.input-container > select { cursor: pointer; }
+.input-container > select option { background: var(--surface); color: var(--text); }
+.input-container > input:disabled { opacity: .6; }
+@media (prefers-reduced-motion: reduce) { .input-container > .label, .input-container > .underline { transition: none; } }
 
 /* App frame and navigation. */
 .app-shell { min-height: 100vh; min-height: 100dvh; }
@@ -344,9 +391,6 @@ button.profile-pill:hover { background: var(--surface-hover); }
 .preferences .notice p + p { margin-top: 5px; }
 .sync-card { grid-column: 1 / -1; }
 .sync-card > p { color: var(--muted); font-size: 13px; line-height: 1.7; max-width: 730px; margin-bottom: 21px; }
-.sync-link { display: flex; align-items: stretch; gap: 10px; min-width: 0; margin-top: 11px; }
-.sync-link input { flex: 1; min-width: 0; font-size: 12px; }
-.sync-link .secondary-button, .sync-link .primary-button { flex: 0 0 auto; }
 .backup-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
 .sync-status { display: inline-flex; align-items: center; gap: 7px; font-size: 11px; color: var(--muted); line-height: 1.6; }
 .sync-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
@@ -356,7 +400,6 @@ button.profile-pill:hover { background: var(--surface-hover); }
 .sync-status.offline, .sync-status .offline { color: var(--muted); }
 .sync-status.error, .sync-status .error { color: var(--coral); }
 .sidebar-bottom > .sync-status { padding-left: 16px; margin-top: 12px; }
-.saved-profiles > .secondary-button { width: 100%; justify-content: flex-start; margin-top: 8px; }
 
 /* Native dialogs and feedback. */
 dialog { position: fixed; width: min(540px, calc(100% - 32px)); max-height: calc(100dvh - 40px); padding: 0; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); color: var(--text); box-shadow: 0 25px 100px rgba(0, 0, 0, .35); overflow: auto; }
@@ -502,9 +545,6 @@ dialog form { margin: 0; }
   .category-amount { font-size: 23px; }
   .category-card-actions { margin-top: 20px; }
   .profile-intro .secondary-button { margin-left: 0; }
-  .sync-link { flex-wrap: wrap; }
-  .sync-link input { flex: 1 1 220px; }
-  .sync-link .secondary-button, .sync-link .primary-button { flex: 1 0 130px; }
   .sync-card .backup-actions > button { flex: 1 1 180px; }
   .toast-container { right: 16px; bottom: 16px; }
 }

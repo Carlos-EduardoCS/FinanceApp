@@ -28,8 +28,12 @@ export function createProfileStore({ dataDir, databaseURL = process.env.DATABASE
   return {
     health: () => execute('health'),
     getByToken: hash => execute('getByToken', hash),
+    getByUser: userId => execute('getByUser', userId),
     insert: (profile, hash) => execute('insert', profile, hash),
+    insertForUser: (profile, userId) => execute('insertForUser', profile, userId),
     update: (profile, hash, revision) => execute('update', profile, hash, revision),
+    updateForUser: (profile, userId, revision) => execute('updateForUser', profile, userId, revision),
+    claimForUser: (hash, userId) => execute('claimForUser', hash, userId),
     close() { closed = true; instance?.close(); },
   };
 }

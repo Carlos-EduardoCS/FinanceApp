@@ -1,7 +1,7 @@
 import { createNeonStore } from '../storage/neon.mjs';
 
 try {
-  const store = createNeonStore(process.env.DATABASE_URL || process.env.POSTGRES_URL || '');
+  const store = createNeonStore(process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL || process.env.POSTGRES_URL || '');
   await store.migrate();
   await store.health();
   console.log('Estrutura do banco Neon preparada. Nenhum perfil de demonstração foi criado.');

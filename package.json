@@ -14,10 +14,13 @@
     "db:check": "node --env-file-if-exists=.env.local scripts/check-database.mjs",
     "db:import:check": "node --env-file-if-exists=.env.local scripts/import-sqlite.mjs --check",
     "db:import": "node --env-file-if-exists=.env.local scripts/import-sqlite.mjs --apply",
-    "publish:prepare": "node scripts/prepare-deploy.mjs"
+    "publish:prepare": "node scripts/prepare-deploy.mjs",
+    "db:auth:migrate": "node --env-file-if-exists=.env.local scripts/migrate-auth.mjs"
   },
   "dependencies": {
-    "@neondatabase/serverless": "1.2.0"
+    "@neondatabase/serverless": "1.2.0",
+    "better-auth": "1.7.7",
+    "pg": "8.23.1"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.5.8"

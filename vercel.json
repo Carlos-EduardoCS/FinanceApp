@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "node",
   "regions": ["gru1"],
   "functions": {
     "server.mjs": {

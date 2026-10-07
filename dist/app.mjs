@@ -2,6 +2,7 @@ import * as M from './model.mjs';
 import {FinanceClient,parseAccessToken} from './client.mjs';
 import {icon,hydrateIcons} from './icons.mjs';
 import {createTransitionController,waitForSummaryLoader} from './motion.mjs';
+import {enhanceFields} from './fields.mjs';
 
 const $=id=>document.getElementById(id);
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -15,11 +16,13 @@ const routeNames={resumo:'Resumo',movimentacoes:'Movimentações',categorias:'Ca
 const view={page:new URLSearchParams(location.search).get('aba')||'resumo',month:today().slice(0,7),search:'',type:'all',category:'all',status:'all',categorySearch:'',categoryType:'all',recurringSearch:'',recurringStatus:'all',pagination:1};
 if(!routeNames[view.page])view.page='resumo';
 function resetProfileView(){Object.assign(view,{month:today().slice(0,7),search:'',type:'all',category:'all',status:'all',categorySearch:'',categoryType:'all',recurringSearch:'',recurringStatus:'all',pagination:1});profileDirty=false;pendingAvatar=null;lastAutoDate=today();}
-let welcomeToken=null,modalOperation=null,pendingAvatar=null,profileDirty=false,lastAutoDate=today();
+let modalOperation=null,pendingAvatar=null,profileDirty=false,lastAutoDate=today();
+let authMode='signin',welcomeStep='intro',legacyProfiles=[],initializing=true,authEpoch=0;
 const main=$('main-content'),modal=$('modal');
 const pageMotion=createTransitionController(),welcomeMotion=createTransitionController();
 let pendingPage=null,pageRequest=0;
 hydrateIcons();
+enhanceFields();
 
 function toast(message,type='success'){
  const div=document.createElement('div');div.className=`toast ${type}`;div.setAttribute('role',type==='error'?'alert':'status');div.textContent=message;$('toast-container').append(div);setTimeout(()=>div.remove(),6000);
@@ -49,10 +52,10 @@ function categoryIcon(c){const n=fold(c.name);return n.includes('morad')?'home':
 function categoriesPage(){const rows=client.profile.categories.filter(c=>(view.categoryType==='all'||c.type===view.categoryType)&&fold(c.name).includes(fold(view.categorySearch)));return header('Categorias','Organize seus gastos e receitas do seu jeito.','new-category','Nova categoria')+`<div class="toolbar">${searchField('category-search',view.categorySearch,'Buscar categoria')}<div class="segmented" role="group" aria-label="Tipos de categoria">${[['all','Todas'],['expense','Despesas'],['income','Receitas']].map(([key,label])=>`<button class="segment ${view.categoryType===key?'active':''}" data-action="category-type" data-value="${key}" aria-pressed="${view.categoryType===key}">${label}</button>`).join('')}</div><span>${rows.length} categoria${rows.length===1?'':'s'}</span></div>${rows.length?`<div class="category-grid">${rows.map(c=>{const tx=client.profile.transactions.filter(t=>t.categoryId===c.id&&t.date.slice(0,7)===view.month&&t.status==='paid'),amount=tx.reduce((s,t)=>s+t.amount,0);return `<article class="card category-card"><div class="category-top"><span class="category-icon" style="--category-color:${c.color}">${icon(categoryIcon(c))}</span><h2>${esc(c.name)}</h2><span class="type-badge ${c.type}">${c.type==='income'?'Receita':'Despesa'}</span></div><p>${c.type==='income'?'Recebido':'Gasto'} no mês</p><strong class="category-amount ${c.type==='income'?'income':''}">${money(amount)}</strong><p class="category-count">${tx.length} ${tx.length===1?'movimentação':'movimentações'}</p><div class="category-card-actions"><button class="text-button" data-action="edit-category" data-id="${c.id}">${icon('edit')} Editar</button>${actionButton('delete-category','Excluir categoria '+c.name,c.id,'trash','danger')}</div></article>`;}).join('')}</div>`:empty('Nenhuma categoria encontrada','Crie uma categoria ou ajuste a busca.','new-category')}<p class="notice">${icon('info')} Você pode criar categorias com nomes e cores personalizados.</p>`;}
 function nextDue(r){if(!r.active)return null;const pending=client.profile.transactions.filter(tx=>tx.recurrenceId===r.id&&tx.status==='pending').sort((a,b)=>a.date.localeCompare(b.date));if(pending.length)return pending[0].date;let month=today().slice(0,7);for(let n=0;n<24;n++){const [year,m]=month.split('-').map(Number),day=Math.min(r.day,new Date(year,m,0).getDate()),date=`${month}-${String(day).padStart(2,'0')}`;if(month>=r.startMonth&&!r.skipMonths.includes(month)&&date>=today()&&!client.profile.transactions.some(tx=>tx.recurrenceId===r.id&&tx.occurrence===month))return date;const next=new Date(year,m,15);month=`${next.getFullYear()}-${String(next.getMonth()+1).padStart(2,'0')}`;}return null;}
 function recurringPage(){const p=client.profile,active=p.recurrences.filter(r=>r.active),planned=active.filter(r=>r.type==='expense'&&r.startMonth<=view.month&&!r.skipMonths.includes(view.month)).reduce((s,r)=>s+r.amount,0),pending=p.transactions.filter(tx=>tx.type==='expense'&&tx.recurrenceId&&tx.status==='pending'&&tx.date.slice(0,7)===view.month).reduce((s,tx)=>s+tx.amount,0);const rows=p.recurrences.filter(r=>fold(r.description+' '+categoryName(r.categoryId)).includes(fold(view.recurringSearch))&&(view.recurringStatus==='all'||(view.recurringStatus==='active'?r.active:!r.active)));return header('Contas recorrentes','Organize as receitas e despesas que se repetem todo mês.','new-recurrence','Nova conta')+stats([{label:'Contas ativas',value:active.length,color:'gold',icon:'calendar',raw:true},{label:'Despesas previstas no mês',value:planned,color:'expense',icon:'wallet'},{label:'Despesas pendentes no mês',value:pending,color:'gold',icon:'clock'}])+`<div class="toolbar">${searchField('recurring-search',view.recurringSearch,'Buscar conta')}<label class="filter-field"><span class="sr-only">Status das recorrências</span><select id="recurring-status">${option('all','Status: Todas',view.recurringStatus)}${option('active','Ativas',view.recurringStatus)}${option('paused','Pausadas',view.recurringStatus)}</select></label></div><section class="card table-card"><div class="card-header"><h2 class="card-title">${icon('calendar')} Minhas recorrências</h2></div>${rows.length?`<div class="table-scroll"><table class="data-table"><caption class="sr-only">Contas recorrentes do seu perfil</caption><thead><tr><th>Descrição</th><th>Categoria</th><th>Valor</th><th>Frequência</th><th>Próximo vencimento</th><th>Status</th><th>Ações</th></tr></thead><tbody>${rows.map(r=>{const due=nextDue(r);return `<tr><td><strong>${esc(r.description)}</strong><small>${r.type==='income'?'Receita':'Despesa'}</small></td><td><span class="color-dot" style="--category-color:${category(r.categoryId)?.color||'#969BA1'}"></span>${esc(categoryName(r.categoryId))}</td><td class="${r.type==='income'?'income':'expense'}">${money(r.amount)}</td><td>Mensal · dia ${r.day}</td><td class="${due&&due<today()?'expense':''}">${due?dateLabel(due):'—'}</td><td><span class="status-pill ${r.active?'paid':'pending'}">${r.active?'Ativa':'Pausada'}</span></td><td><div class="table-actions">${actionButton('edit-recurrence','Editar '+r.description,r.id)}${actionButton('toggle-recurrence',r.active?'Pausar '+r.description:'Retomar '+r.description,r.id,r.active?'pause':'play')}${actionButton('delete-recurrence','Excluir recorrência '+r.description,r.id,'trash','danger')}</div></td></tr>`;}).join('')}</tbody></table></div><div class="table-footer">${rows.length} conta${rows.length===1?'':'s'} recorrente${rows.length===1?'':'s'}</div>`:empty('Simplifique os próximos meses','Cadastre uma conta que se repete todo mês.','new-recurrence')}</section><p class="notice recurring-note">${icon('clock')} Os lançamentos ficam previstos até você confirmar o pagamento ou o recebimento. Em meses mais curtos, usamos o último dia disponível.</p>`;}
-function profilePage(){const p=client.profile;pendingAvatar=p.avatar;profileDirty=false;return header('Meu perfil','Personalize sua conta e suas preferências.','export-backup','Exportar backup')+`<div class="profile-grid"><section class="card profile-card"><div class="card-header"><h2 class="card-title">${icon('person')} Dados pessoais</h2></div><div class="profile-intro"><span id="profile-avatar-preview">${avatar(p,'preview-avatar')}</span><div><strong>${esc(p.name)}</strong><p>Perfil pessoal</p><button class="secondary-button" data-action="choose-avatar">Alterar foto</button><button class="text-button" data-action="remove-avatar">Remover foto</button></div></div><form id="profile-form" class="profile-fields"><label class="field">Nome completo<input name="name" id="profile-name" value="${esc(p.name)}" maxlength="80" autocomplete="name" required></label><label class="field">Nome para a saudação<input name="displayName" id="profile-display-name" value="${esc(p.displayName)}" maxlength="80" required><small class="input-help">É assim que seu nome aparecerá no início.</small></label><label class="field">Aparência<select name="theme" id="profile-theme">${option('dark','Escuro · preto e dourado',p.theme)}${option('light','Claro · branco e dourado',p.theme)}</select></label><p class="error-message" id="profile-error" role="alert" hidden></p><div class="form-actions"><button class="primary-button" type="submit">${icon('check')} Salvar alterações</button></div></form></section><section class="card preferences"><div class="card-header"><h2 class="card-title">${icon('sun')} Preferências</h2></div><label class="field">Moeda<input value="Real brasileiro (R$)" readonly aria-readonly="true"></label><label class="field">Idioma<input value="Português (Brasil)" readonly aria-readonly="true"></label><div class="notice">${icon('clock')} <div><strong>Saudação automática</strong><p>Bom dia, boa tarde ou boa noite, conforme o horário do seu dispositivo.</p></div></div><p class="input-help">Seu perfil começa sem lançamentos de exemplo.</p></section><section class="card sync-card full-width"><div class="card-header"><h2 class="card-title">${icon('link')} Seu perfil em outros aparelhos</h2></div><p>Use seu link pessoal para abrir as mesmas finanças no celular e no computador.</p><div class="sync-link"><input id="personal-link" value="${esc(client.personalLink())}" readonly aria-label="Link pessoal do perfil" autocomplete="off" spellcheck="false"><button class="primary-button" data-action="copy-link">${icon('copy')} Copiar meu link</button></div><p class="input-help">Este link dá acesso ao seu perfil. Guarde-o para usar nos seus aparelhos.</p><div class="backup-actions"><button class="secondary-button" data-action="export-backup">${icon('download')} Exportar backup</button><button class="secondary-button" data-action="import-backup">${icon('upload')} Importar como novo perfil</button><button class="text-button" data-action="refresh">${icon('refresh')} Atualizar agora</button></div><small class="input-help">O backup guarda suas movimentações, categorias e recorrências. Seu link pessoal não é incluído.</small></section></div><input id="avatar-file" class="file-input-hidden" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Escolher foto do perfil" hidden>`;}
-function renderRoute(){if(!client.profile)return;if(view.category!=='all'&&!category(view.category))view.category='all';const current=document.activeElement,focusId=main.contains(current)?current.id:null;let selection=null;try{selection=[current.selectionStart,current.selectionEnd];}catch{};main.innerHTML=({resumo:dashboard,movimentacoes:movements,categorias:categoriesPage,recorrentes:recurringPage,perfil:profilePage})[view.page]();if(focusId){const next=$(focusId);if(next){next.focus({preventScroll:true});if(selection&&typeof next.setSelectionRange==='function'){try{next.setSelectionRange(...selection);}catch{}}}}}
+function profilePage(){const p=client.profile;pendingAvatar=p.avatar;profileDirty=false;return header('Meu perfil','Personalize sua conta e suas preferências.','export-backup','Exportar backup')+`<div class="profile-grid"><section class="card profile-card"><div class="card-header"><h2 class="card-title">${icon('person')} Dados pessoais</h2></div><div class="profile-intro"><span id="profile-avatar-preview">${avatar(p,'preview-avatar')}</span><div><strong>${esc(p.name)}</strong><p>Perfil pessoal</p><button class="secondary-button" data-action="choose-avatar">Alterar foto</button><button class="text-button" data-action="remove-avatar">Remover foto</button></div></div><form id="profile-form" class="profile-fields"><label class="field">Nome completo<input name="name" id="profile-name" value="${esc(p.name)}" maxlength="80" autocomplete="name" required></label><label class="field">Nome para a saudação<input name="displayName" id="profile-display-name" value="${esc(p.displayName)}" maxlength="80" required><small class="input-help">É assim que seu nome aparecerá no início.</small></label><label class="field">E-mail da conta<input type="email" value="${esc(client.user?.email||'')}" autocomplete="off" readonly aria-readonly="true"><small class="input-help">Use este e-mail e sua senha para acessar em qualquer aparelho.</small></label><label class="field">Aparência<select name="theme" id="profile-theme">${option('dark','Escuro · preto e dourado',p.theme)}${option('light','Claro · branco e dourado',p.theme)}</select></label><p class="error-message" id="profile-error" role="alert" hidden></p><div class="form-actions"><button class="primary-button" type="submit">${icon('check')} Salvar alterações</button></div></form></section><section class="card preferences"><div class="card-header"><h2 class="card-title">${icon('sun')} Preferências</h2></div><label class="field">Moeda<input value="Real brasileiro (R$)" readonly aria-readonly="true"></label><label class="field">Idioma<input value="Português (Brasil)" readonly aria-readonly="true"></label><div class="notice">${icon('clock')} <div><strong>Saudação automática</strong><p>Bom dia, boa tarde ou boa noite, conforme o horário do seu dispositivo.</p></div></div><div class="account-session"><p class="input-help">Suas informações ficam salvas na sua conta. Ao voltar, você vai direto para o resumo.</p><button class="secondary-button" data-action="leave">${icon('exit')} Sair da conta</button></div></section><section class="card sync-card full-width"><div class="card-header"><h2 class="card-title">${icon('download')} Seus dados</h2></div><p>Suas alterações são sincronizadas automaticamente. Você também pode guardar uma cópia das suas finanças.</p><div class="backup-actions"><button class="secondary-button" data-action="export-backup">${icon('download')} Exportar backup</button><button class="secondary-button" data-action="import-backup">${icon('upload')} Restaurar backup</button><button class="text-button" data-action="refresh">${icon('refresh')} Atualizar agora</button></div><small class="input-help">O backup guarda movimentações, categorias e contas recorrentes. Restaurar um arquivo substitui esses dados na sua conta após sua confirmação.</small></section></div><input id="avatar-file" class="file-input-hidden" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Escolher foto do perfil" hidden>`;}
+function renderRoute(){if(!client.profile)return;if(view.category!=='all'&&!category(view.category))view.category='all';const current=document.activeElement,focusId=main.contains(current)?current.id:null;let selection=null;try{selection=[current.selectionStart,current.selectionEnd];}catch{};main.innerHTML=({resumo:dashboard,movimentacoes:movements,categorias:categoriesPage,recorrentes:recurringPage,perfil:profilePage})[view.page]();enhanceFields(main);if(focusId){const next=$(focusId);if(next){next.focus({preventScroll:true});if(selection&&typeof next.setSelectionRange==='function'){try{next.setSelectionRange(...selection);}catch{}}}}}
 function updateShell(force=false){if(!client.profile||$('app-shell').hidden)return;document.body.dataset.theme=client.profile.theme;$('profile-pill').innerHTML=avatar(client.profile)+`<span class="profile-caption"><strong>${esc(client.profile.displayName)}</strong><small>Meu perfil</small></span>`;for(const b of document.querySelectorAll('[data-page]')){if(b.classList.contains('nav-button')){b.classList.toggle('active',b.dataset.page===view.page);b.setAttribute('aria-current',b.dataset.page===view.page?'page':'false');}}if(force||view.page!=='perfil'||!profileDirty)renderRoute();}
-function applyPage(page){view.page=page;view.pagination=1;profileDirty=false;const url=new URL(location.href);url.searchParams.set('aba',page);history.replaceState(null,'',url.pathname+url.search);updateShell(true);}
+function applyPage(page){view.page=page;view.pagination=1;profileDirty=false;const url=new URL(location.href);url.searchParams.set('aba',page);history.replaceState(null,'',url.pathname+url.search+url.hash);updateShell(true);}
 function syncMainInteraction(){main.inert=$('sidebar').classList.contains('open')||pageMotion.active;}
 function setPage(page,animate=true){
  if(!routeNames[page]||!client.profile)return Promise.resolve();
@@ -66,7 +69,7 @@ function closeSidebar(){const wasOpen=$('sidebar').classList.contains('open');$(
 function syncStatus(status){const labels={idle:'Pronto para começar',saving:'Salvando…',saved:'Sincronizado',error:'Sem sincronização'};const node=$('sync-status');node.className=`sync-status ${status}`;node.textContent=labels[status]||labels.idle;}
 client.addEventListener('change',()=>updateShell());client.addEventListener('status',e=>syncStatus(e.detail));
 
-function showModal(title,body,footer=''){modal.innerHTML=`<div class="modal-header"><h2 id="modal-title">${esc(title)}</h2><button type="button" class="icon-button modal-close" data-close-modal aria-label="Fechar janela">${icon('close')}</button></div><div class="modal-body">${body}</div>${footer?`<div class="modal-footer">${footer}</div>`:''}`;modal.showModal();modal.querySelector('input:not([type=hidden]),select')?.focus();}
+function showModal(title,body,footer=''){modal.innerHTML=`<div class="modal-header"><h2 id="modal-title">${esc(title)}</h2><button type="button" class="icon-button modal-close" data-close-modal aria-label="Fechar janela">${icon('close')}</button></div><div class="modal-body">${body}</div>${footer?`<div class="modal-footer">${footer}</div>`:''}`;enhanceFields(modal);modal.showModal();modal.querySelector('input:not([type=hidden]),select')?.focus();}
 function formFooter(label='Salvar'){return `<p id="modal-error" class="error-message full-width" role="alert" hidden></p><div class="form-actions full-width"><button type="button" class="secondary-button" data-close-modal>Cancelar</button><button class="primary-button" type="submit">${icon('check')} ${label}</button></div>`;}
 const incomePresets={salary:{name:'Salário',color:'#78A78D'},other:{name:'Outras entradas',color:'#8595AA'}};
 function incomeCategory(key){const preset=incomePresets[key];return client.profile.categories.find(c=>c.type==='income'&&fold(c.name)===fold(preset.name))?.id||'new-income:'+key;}
@@ -88,9 +91,12 @@ modal.addEventListener('submit',async event=>{event.preventDefault();const form=
 function download(text,name,type){const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);}
 function exportBackup(){download(M.exportProfile(client.profile),`financas-${client.profile.displayName.replace(/[^a-zA-Z0-9_-]/g,'-')}-${today()}.json`,'application/json');}
 function exportCsv(){const rows=[['Descrição','Tipo','Categoria','Data','Valor (R$)','Status'],...sortedTransactions().map(tx=>[tx.description,tx.type==='income'?'Receita':'Despesa',categoryName(tx.categoryId),tx.date,(tx.amount/100).toFixed(2).replace('.',','),tx.status==='pending'?'Pendente':tx.type==='income'?'Recebido':'Pago'])];const escapeCsv=value=>{let s=String(value);if(/^[=+@\-\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};download('\uFEFF'+rows.map(row=>row.map(escapeCsv).join(';')).join('\r\n'),`movimentacoes-${view.month}.csv`,'text/csv;charset=utf-8');}
-async function copyLink(){try{await navigator.clipboard.writeText(client.personalLink());toast('Link pessoal copiado. Use-o no seu outro aparelho.');}catch{const field=$('personal-link');field.focus();field.select();toast('O link está selecionado. Copie com Ctrl+C ou pelo menu do aparelho.');}}
 async function chooseAvatar(file){if(!file)return;if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>8*1024*1024)throw new Error('Escolha uma imagem PNG, JPG ou WebP de até 8 MB.');const bitmap=await createImageBitmap(file);const canvas=document.createElement('canvas');const ratio=Math.min(1,384/Math.max(bitmap.width,bitmap.height));canvas.width=Math.max(1,Math.round(bitmap.width*ratio));canvas.height=Math.max(1,Math.round(bitmap.height*ratio));canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();pendingAvatar=canvas.toDataURL('image/webp',.85);profileDirty=true;$('profile-avatar-preview').innerHTML=avatar({...client.profile,avatar:pendingAvatar},'preview-avatar');}
-function leaveProfile(){pageRequest++;pageMotion.cancel();pendingPage=null;welcomeMotion.cancel();client.leave();resetProfileView();modal.close();closeSidebar();document.body.dataset.theme='dark';$('app-shell').hidden=true;$('welcome-screen').hidden=false;applyWelcomeSession(null);$('welcome-error').hidden=true;renderSaved();showWelcomeStep('intro',false);}
+function showSignedOut(){
+ authEpoch++;pageRequest++;pageMotion.cancel();pendingPage=null;welcomeMotion.cancel();resetProfileView();modal.close();modal.replaceChildren();modalOperation=null;closeSidebar();main.replaceChildren();$('profile-pill').replaceChildren();$('legacy-profiles').replaceChildren();document.body.dataset.theme='dark';$('app-shell').hidden=true;$('welcome-transition').hidden=true;$('welcome-screen').hidden=false;
+ $('auth-form').reset();$('welcome-form').reset();$('welcome-error').hidden=true;$('auth-error').hidden=true;$('legacy-error').hidden=true;setAuthMode('signin');showWelcomeStep('auth',false);
+}
+async function leaveProfile(){const pending=client.signOut();showSignedOut();await pending;}
 async function doAction(button){const {action,id,value}=button.dataset;switch(action){
 case'new-salary':transactionModal(null,{type:'income',description:'Salário',incomeCategory:'salary',title:'Adicionar salário'});break;
 case'new-income':transactionModal(null,{type:'income',incomeCategory:'other',title:'Adicionar outra entrada'});break;
@@ -106,97 +112,136 @@ case'category-type':view.categoryType=value;renderRoute();break;
 case'new-recurrence':recurrenceModal();break;case'edit-recurrence':recurrenceModal(id);break;
 case'toggle-recurrence':button.disabled=true;await client.mutate(p=>M.toggleRecurrence(p,id));toast('Situação da recorrência atualizada.');break;
 case'delete-recurrence':{const r=client.profile.recurrences.find(r=>r.id===id);if(r)confirmModal('Excluir conta recorrente?',`Excluir “${r.description}”? Os lançamentos já criados serão mantidos, e os próximos deixarão de ser gerados.`,()=>client.mutate(p=>M.deleteRecurrence(p,id)));break;}
-case'export-csv':exportCsv();break;case'export-backup':exportBackup();break;case'import-backup':$('import-file').click();break;case'copy-link':await copyLink();break;
+case'export-csv':exportCsv();break;case'export-backup':exportBackup();break;case'import-backup':$('import-file').click();break;
 case'refresh':await client.refresh();updateShell();toast('Perfil atualizado.');break;
 case'choose-avatar':$('avatar-file').click();break;case'remove-avatar':pendingAvatar=null;profileDirty=true;$('profile-avatar-preview').innerHTML=avatar({...client.profile,avatar:null},'preview-avatar');break;
-case'leave':leaveProfile();break;
+case'leave':button.disabled=true;try{await leaveProfile();}finally{button.disabled=false;}break;
 }}
 document.addEventListener('click',event=>{const button=event.target.closest('button');if(!button)return;if(button.dataset.page&&client.profile){setPage(button.dataset.page);return;}if(button.dataset.action&&!modal.contains(button)){doAction(button).catch(error=>{toast(error.message||'Não foi possível concluir.','error');button.disabled=false;});}});
 const fields={'movement-search':'search','movement-type':'type','movement-category':'category','movement-status':'status','category-search':'categorySearch','recurring-search':'recurringSearch','recurring-status':'recurringStatus'};
 main.addEventListener('input',event=>{if(['movement-search','category-search','recurring-search'].includes(event.target.id)){view[fields[event.target.id]]=event.target.value;view.pagination=1;renderRoute();}if(event.target.closest('#profile-form'))profileDirty=true;});
 main.addEventListener('change',event=>{if(event.target.id==='month-select'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(event.target.value)){view.month=event.target.value;view.pagination=1;renderRoute();}else if(fields[event.target.id]){view[fields[event.target.id]]=event.target.value;view.pagination=1;renderRoute();}if(event.target.id==='profile-theme'){document.body.dataset.theme=event.target.value;profileDirty=true;}if(event.target.id==='avatar-file')chooseAvatar(event.target.files[0]).catch(error=>toast(error.message,'error'));});
-main.addEventListener('submit',async event=>{if(event.target.id!=='profile-form')return;event.preventDefault();const form=event.target,data=Object.fromEntries(new FormData(form));try{await busyForm(form,async()=>{const photo=pendingAvatar;await client.mutate(p=>{p.name=M.normalizeName(data.name);p.displayName=M.normalizeName(data.displayName);p.theme=data.theme;p.avatar=photo;});profileDirty=false;updateShell(true);renderSaved();toast('Perfil atualizado.');},'profile-error');}catch{}});
-$('import-file').addEventListener('change',async event=>{const file=event.target.files[0];event.target.value='';if(!file)return;try{if(file.size>12*1024*1024)throw new Error('O backup deve ter até 12 MB.');const imported=M.importProfileIntoState({profiles:client.getSavedProfiles()},await file.text());client.validateProfileSize(imported);const temporaryStore=new Map(),importClient=new FinanceClient({maxBodyBytes:client.maxBodyBytes,storage:{getItem:key=>temporaryStore.get(key)||null,setItem:(key,value)=>temporaryStore.set(key,value)}});let importSaved=false;confirmModal('Importar como novo perfil?',`Será criado o perfil “${imported.name}” com ${imported.transactions.length} movimentações. O perfil atual será preservado.`,async()=>{if(!importClient.profile)await importClient.enter(imported.name);if(!importSaved){await importClient.replaceProfile(imported);importSaved=true;}await client.enter(imported.name,importClient.token);resetProfileView();view.page='resumo';profileDirty=false;updateShell(true);renderSaved();},'Importar backup');}catch(error){toast(error.message,'error');}});
+main.addEventListener('submit',async event=>{if(event.target.id!=='profile-form')return;event.preventDefault();const form=event.target,data=Object.fromEntries(new FormData(form));try{await busyForm(form,async()=>{const photo=pendingAvatar;await client.mutate(p=>{p.name=M.normalizeName(data.name);p.displayName=M.normalizeName(data.displayName);p.theme=data.theme;p.avatar=photo;});profileDirty=false;updateShell(true);toast('Perfil atualizado.');},'profile-error');}catch{}});
+$('import-file').addEventListener('change',async event=>{
+ const file=event.target.files[0];event.target.value='';if(!file||!client.profile)return;
+ try{
+  if(file.size>12*1024*1024)throw new Error('O backup deve ter até 12 MB.');
+  const imported=M.importProfileIntoState({profiles:[]},await file.text());
+  const replacement={...client.profile,categories:imported.categories,transactions:imported.transactions,recurrences:imported.recurrences};client.validateProfileSize(replacement);
+  confirmModal('Restaurar suas finanças?',`As movimentações, categorias e contas recorrentes atuais serão substituídas pelo backup, com ${imported.transactions.length} movimentações. Seu nome e seu acesso à conta serão mantidos. Exporte um backup atual antes de continuar, se quiser guardá-lo.`,async()=>{
+   await client.mutate(p=>{p.categories=structuredClone(imported.categories);p.transactions=structuredClone(imported.transactions);p.recurrences=structuredClone(imported.recurrences);});resetProfileView();view.page='resumo';updateShell(true);
+  },'Restaurar backup');
+ }catch(error){toast(error.message,'error');}
+});
 $('mobile-menu').addEventListener('click',()=>{if($('sidebar').classList.contains('open')){closeSidebar();return;}$('sidebar').classList.add('open');$('sidebar-backdrop').hidden=false;$('mobile-menu').setAttribute('aria-expanded','true');document.body.classList.add('sidebar-open');main.inert=true;$('sidebar').querySelector('.nav-button.active')?.focus();});
 $('sidebar-backdrop').addEventListener('click',closeSidebar);
 document.addEventListener('keydown',event=>{if(!$('sidebar').classList.contains('open'))return;if(event.key==='Escape'){event.preventDefault();closeSidebar();}else if(event.key==='Tab'){const nodes=[...$('sidebar').querySelectorAll('button:not([disabled])'),$('sidebar-backdrop')];const current=nodes.indexOf(document.activeElement);event.preventDefault();nodes[(current+(event.shiftKey?-1:1)+nodes.length)%nodes.length].focus();}});
 matchMedia('(max-width: 760px)').addEventListener('change',event=>{if(!event.matches)closeSidebar();});
-function renderSaved(){const sessions=client.getSavedProfiles();$('saved-profiles').hidden=!sessions.length;$('saved-profiles').innerHTML=sessions.length?`<p>Perfis neste aparelho</p>${sessions.map(s=>`<button class="secondary-button" data-saved-profile="${esc(s.id)}">${icon('person')} ${esc(s.name)}</button>`).join('')}<button class="text-button" id="new-profile">${icon('plus')} Criar outro perfil</button>`:'';}
+function showWelcomeError(message,id='welcome-error'){const node=$(id);node.textContent=message;node.hidden=false;}
 function showWelcomeStep(step,animate=true){
- const details=step==='details',target=details?$('welcome-details'):$('welcome-intro');
- const outgoing=$('welcome-intro').hidden?$('welcome-details'):$('welcome-intro');
- const commit=()=>{
-  $('welcome-intro').hidden=details;$('welcome-details').hidden=!details;
-  const title=details?'details-title':'welcome-title';
-  $('welcome-screen').setAttribute('aria-labelledby',title);
-  document.querySelector('.welcome-card').setAttribute('aria-labelledby',title);
- };
- const focus=()=>{(details?$('details-title'):$('welcome-start')).focus({preventScroll:true});};
+ const screens={intro:'welcome-intro',auth:'welcome-auth',details:'welcome-details',legacy:'welcome-legacy'},titles={intro:'welcome-title',auth:'auth-title',details:'details-title',legacy:'legacy-title'};
+ const target=$(screens[step]),outgoing=$(screens[welcomeStep]);
+ const commit=()=>{welcomeStep=step;for(const [key,id] of Object.entries(screens))$(id).hidden=key!==step;$('welcome-screen').setAttribute('aria-labelledby',titles[step]);document.querySelector('.welcome-card').setAttribute('aria-labelledby',titles[step]);$('welcome-error').hidden=true;};
+ const focus=()=>{(step==='intro'?$('welcome-start'):$(titles[step])).focus({preventScroll:true});};
  if(!animate){welcomeMotion.cancel();commit();focus();return Promise.resolve();}
- return welcomeMotion.run(outgoing,commit,()=>target,{direction:details?1:-1}).then(completed=>{if(completed)focus();});
+ return welcomeMotion.run(outgoing,commit,()=>target,{direction:step==='intro'?-1:1}).then(completed=>{if(completed)focus();});
+}
+function setAuthMode(mode){
+ authMode=mode;const signup=mode==='signup';$('auth-password').type='password';$('auth-show-password').textContent='Mostrar';$('auth-show-password').setAttribute('aria-pressed','false');$('auth-show-password').setAttribute('aria-label','Mostrar senha');
+ $('auth-title').textContent=signup?'Crie sua conta':'Entre na sua conta';$('auth-subtitle').textContent=signup?'Um acesso só seu para cuidar das suas finanças.':'Suas finanças, em qualquer aparelho.';
+ for(const button of document.querySelectorAll('[data-auth-mode]')){const active=button.dataset.authMode===mode;button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));}
+ $('auth-password').autocomplete=signup?'new-password':'current-password';$('auth-password').minLength=signup?8:1;$('auth-password').placeholder=signup?'Crie uma senha':'Sua senha';$('auth-password-help').hidden=!signup;
+ $('auth-confirm-field').hidden=!signup;$('auth-confirm').disabled=!signup;$('auth-confirm').required=signup;$('auth-confirm').value='';$('auth-error').hidden=true;
+ $('auth-submit').innerHTML=(signup?'Criar minha conta':'Entrar')+' '+icon('arrow');
+ $('auth-context').textContent=legacyProfiles.length?'Você poderá vincular seu histórico anterior depois de entrar.':'Entre com o mesmo e-mail e senha no celular ou no computador.';
+}
+function prepareSetup(){
+ $('welcome-name').value='';$('welcome-salary').value='';$('welcome-error').hidden=true;
+ return showWelcomeStep('details');
+}
+function renderLegacyProfiles(){
+ $('legacy-profiles').innerHTML=legacyProfiles.map((profile,index)=>`<button class="secondary-button legacy-profile" type="button" data-legacy-index="${index}">${icon('person')}<span><strong>${esc(profile.name||'Meu perfil anterior')}</strong><small>Vincular à minha conta</small></span>${icon('arrow')}</button>`).join('');
+ $('legacy-error').hidden=true;
+}
+async function prepareAccountProfile(){
+ const profile=client.profile;if(!profile)return false;resetProfileView();view.page='resumo';const candidate=structuredClone(profile);
+ if(M.syncRecurrences(candidate,today()).length){try{await client.mutate(()=>{});}catch(error){if(client.profile)toast(error.message||'As contas recorrentes serão atualizadas ao sincronizar.','error');}}
+ return client.profile?.id===profile.id;
+}
+async function openSummary(){
+ const epoch=authEpoch;if(!await prepareAccountProfile()||epoch!==authEpoch)return;
+ const completed=await welcomeMotion.run($('welcome-screen'),()=>{$('welcome-screen').hidden=true;$('welcome-transition').hidden=true;$('app-shell').hidden=false;syncStatus(client.status);setPage('resumo',false);},()=>$('app-shell'));
+ if(!completed||epoch!==authEpoch)return;$('auth-password').value='';$('auth-confirm').value='';$('page-title')?.focus({preventScroll:true});
 }
 async function openSummaryWithLoader(){
- const screen=$('welcome-transition');let loaderFinished;
- await welcomeMotion.run($('welcome-screen'),()=>{$('welcome-screen').hidden=true;document.body.dataset.theme=client.profile.theme;screen.hidden=false;loaderFinished=waitForSummaryLoader();},()=>screen);
- $('loader-status').focus({preventScroll:true});
- await loaderFinished;
- await welcomeMotion.run(null,()=>{screen.hidden=true;$('app-shell').hidden=false;syncStatus(client.status);setPage('resumo',false);},()=>$('app-shell'));
- $('page-title')?.focus({preventScroll:true});
+ const epoch=authEpoch;if(!await prepareAccountProfile()||epoch!==authEpoch)return;const screen=$('welcome-transition');let loaderFinished;
+ const started=await welcomeMotion.run($('welcome-screen'),()=>{$('welcome-screen').hidden=true;document.body.dataset.theme=client.profile.theme;screen.hidden=false;loaderFinished=waitForSummaryLoader();},()=>screen);
+ if(!started||epoch!==authEpoch)return;$('loader-status').focus({preventScroll:true});await loaderFinished;
+ if(epoch!==authEpoch||!client.profile)return;
+ const completed=await welcomeMotion.run(null,()=>{screen.hidden=true;$('app-shell').hidden=false;syncStatus(client.status);setPage('resumo',false);},()=>$('app-shell'));
+ if(completed&&epoch===authEpoch)$('page-title')?.focus({preventScroll:true});
 }
-function applyWelcomeSession(session,profile=null){
- welcomeToken=session?.token||null;
- const existing=!!welcomeToken,name=profile?.displayName||session?.name||'';
- $('welcome-name').value=name;$('welcome-name').readOnly=existing;$('welcome-name').required=!existing;
- $('welcome-salary').readOnly=existing;$('welcome-salary').required=!existing;
- $('welcome-salary').value='';$('welcome-salary').placeholder=existing?'Valor salvo no perfil':'Ex.: 3.000,00';
- if(profile){
-  const salaryCategories=new Set(profile.categories.filter(c=>c.type==='income'&&fold(c.name)==='salario').map(c=>c.id));
-  const amount=profile.transactions.filter(t=>t.type==='income'&&t.status==='paid'&&t.date.slice(0,7)===today().slice(0,7)&&(salaryCategories.has(t.categoryId)||fold(t.description)==='salario')).reduce((sum,t)=>sum+t.amount,0);
-  $('welcome-salary').value=money(amount);
- }
- $('details-title').textContent=existing?'Seu perfil está pronto':'Vamos conhecer você';
- $('welcome-details').querySelector('.welcome-subtitle').textContent=existing?'Confira suas informações e continue para o resumo.':'Informe seu nome e salário para começar.';
- $('welcome-name-help').textContent=existing?'Você pode alterar seu nome depois em Meu perfil.':'Esse nome será usado na sua saudação.';
- $('welcome-salary-help').textContent=existing?'Seus lançamentos serão mantidos. Você pode cadastrar ou ajustar o salário no resumo.':'Será somado às entradas deste mês. Informe 0 se não houver salário.';
- $('welcome-context').hidden=!existing;$('welcome-context').textContent=existing?'Ao continuar, seu salário não será registrado novamente.':'';
- $('welcome-intro-context').hidden=!existing;$('welcome-intro-context').textContent=existing?(name?'Continue no perfil de '+name+'.':'Seu link pessoal abrirá o perfil que você já criou.'):'';
+async function continueAccount(){
+ if(!client.user){await showWelcomeStep('auth');return;}
+ if(client.profile){await openSummary();return;}
+ if(legacyProfiles.length){renderLegacyProfiles();await showWelcomeStep('legacy');return;}
+ await prepareSetup();
 }
-async function selectSession(session){
- applyWelcomeSession(session);$('welcome-error').hidden=true;showWelcomeStep('details');
- if(!session)return;
- const token=session.token;
- try{const remote=await client.peek(token);if(welcomeToken===token)applyWelcomeSession(session,remote.profile);}
- catch(error){if(welcomeToken===token){$('welcome-error').textContent=error.message;$('welcome-error').hidden=false;}}
+$('welcome-start').addEventListener('click',()=>{if(!initializing)showWelcomeStep('auth');});
+$('auth-back').addEventListener('click',()=>showWelcomeStep('intro'));
+for(const button of document.querySelectorAll('[data-auth-mode]'))button.addEventListener('click',()=>{setAuthMode(button.dataset.authMode);$('auth-email').focus();});
+$('auth-show-password').addEventListener('click',()=>{const showing=$('auth-password').type==='password';$('auth-password').type=showing?'text':'password';$('auth-show-password').textContent=showing?'Ocultar':'Mostrar';$('auth-show-password').setAttribute('aria-pressed',String(showing));$('auth-show-password').setAttribute('aria-label',showing?'Ocultar senha':'Mostrar senha');});
+$('auth-form').addEventListener('submit',async event=>{
+ event.preventDefault();if(initializing)return;if(isStaticPreview){$('server-help').hidden=false;return;}
+ const email=$('auth-email').value.trim(),password=$('auth-password').value;
+ $('auth-error').hidden=true;
+ if(authMode==='signup'&&password!==$('auth-confirm').value){showWelcomeError('As senhas precisam ser iguais.','auth-error');$('auth-confirm').focus();return;}
+ const controls=[...$('welcome-auth').querySelectorAll('button,input')];const mode=authMode;controls.forEach(control=>control.disabled=true);$('auth-form').setAttribute('aria-busy','true');
+ try{
+  if(mode==='signup')await client.signUp({name:email.split('@')[0].slice(0,80)||'Minha conta',email,password});else await client.signIn({email,password});
+  $('auth-password').value='';$('auth-confirm').value='';await continueAccount();
+ }catch(error){showWelcomeError(error.message||'Não foi possível acessar sua conta.','auth-error');}
+ finally{controls.forEach(control=>control.disabled=false);$('auth-confirm').disabled=authMode!=='signup';$('auth-form').removeAttribute('aria-busy');}
+});
+async function signOutFromWelcome(){
+ const controls=[...$('welcome-screen').querySelectorAll('button')];controls.forEach(control=>control.disabled=true);
+ try{await leaveProfile();}catch(error){showWelcomeError(error.message||'Não foi possível sair da conta.');}finally{controls.forEach(control=>control.disabled=false);}
 }
-$('welcome-start').addEventListener('click',()=>showWelcomeStep('details'));
-$('welcome-back').addEventListener('click',()=>showWelcomeStep('intro'));
-$('saved-profiles').addEventListener('click',event=>{const b=event.target.closest('button');if(!b)return;selectSession(b.id==='new-profile'?null:client.getSavedProfiles().find(s=>s.id===b.dataset.savedProfile)).catch(error=>toast(error.message,'error'));});
+$('welcome-back').addEventListener('click',signOutFromWelcome);
+$('legacy-signout').addEventListener('click',signOutFromWelcome);
+$('legacy-new').addEventListener('click',()=>prepareSetup());
+$('legacy-profiles').addEventListener('click',async event=>{
+ if(!client.user||client.profile)return;const button=event.target.closest('[data-legacy-index]');if(!button)return;const selected=legacyProfiles[Number(button.dataset.legacyIndex)];if(!selected)return;
+ const controls=[...$('welcome-legacy').querySelectorAll('button')];controls.forEach(control=>control.disabled=true);$('legacy-error').hidden=true;$('legacy-profiles').setAttribute('aria-busy','true');
+ try{await client.claimLegacy(selected.token);if(parseAccessToken(location.hash)===selected.token)history.replaceState(null,'',location.pathname+location.search);legacyProfiles=legacyProfiles.filter(profile=>profile.token!==selected.token);await openSummary();toast('Seu histórico agora está vinculado à sua conta.');}
+ catch(error){showWelcomeError(error.message||'Não foi possível vincular seu histórico. Tente novamente.','legacy-error');}
+ finally{controls.forEach(control=>control.disabled=false);$('legacy-profiles').removeAttribute('aria-busy');}
+});
 $('welcome-form').addEventListener('submit',async event=>{
- event.preventDefault();
- if(isStaticPreview){$('server-help').hidden=false;$('server-help-link').focus();return;}
+ event.preventDefault();if(isStaticPreview){$('server-help').hidden=false;$('server-help-link').focus();return;}
  const controls=[...$('welcome-form').querySelectorAll('button,input')];$('welcome-error').hidden=true;
  try{
-  const name=welcomeToken?$('welcome-name').value:M.normalizeName($('welcome-name').value);
-  const salary=welcomeToken?null:{amount:parseMoney($('welcome-salary').value,true),date:today()};
-  controls.forEach(c=>c.disabled=true);resetProfileView();view.page='resumo';
-  await client.enter(name,welcomeToken,salary);
-  // Keep the returned key for retrying any later step without creating another profile.
-  welcomeToken=client.token;
-  const candidate=structuredClone(client.profile);
-  if(M.syncRecurrences(candidate,today()).length)await client.mutate(()=>{});
-  await openSummaryWithLoader();
- }catch(error){$('welcome-error').textContent=error.message||'Não foi possível abrir seu perfil.';$('welcome-error').hidden=false;}
- finally{controls.forEach(c=>c.disabled=false);}
+  const name=M.normalizeName($('welcome-name').value),salary={amount:parseMoney($('welcome-salary').value,true),date:today()};
+  controls.forEach(control=>control.disabled=true);$('welcome-form').setAttribute('aria-busy','true');
+  await client.completeSetup(name,salary);await openSummaryWithLoader();
+ }catch(error){showWelcomeError(error.message||'Não foi possível salvar suas informações.');}
+ finally{controls.forEach(control=>control.disabled=false);$('welcome-form').removeAttribute('aria-busy');}
 });
+client.addEventListener('session-expired',()=>{showSignedOut();showWelcomeError('Sua sessão terminou. Entre novamente para continuar.','auth-error');});
 async function initialize(){
- if(isStaticPreview){$('server-help').hidden=false;return;}
- renderSaved();const hadAccessLink=location.hash.includes('perfil'),token=parseAccessToken(location.hash);
- if(location.hash)history.replaceState(null,'',location.pathname+location.search);
- if(hadAccessLink&&!token){$('welcome-error').textContent='O link pessoal está incompleto. Confira o endereço ou crie um novo perfil.';$('welcome-error').hidden=false;return;}
- const session=token?{token,name:''}:client.getLastSession();applyWelcomeSession(session);
- if(!session)return;
- try{const remote=await client.peek(session.token);if(welcomeToken===session.token)applyWelcomeSession(session,remote.profile);}
- catch(error){if(welcomeToken===session.token){if(error.status===401||error.status===400)applyWelcomeSession(null);$('welcome-error').textContent=error.message;$('welcome-error').hidden=false;}}
+ $('welcome-screen').setAttribute('aria-busy','true');
+ try{
+  legacyProfiles=client.getLegacyProfiles();const hadAccessLink=location.hash.includes('perfil'),token=parseAccessToken(location.hash);
+  if(location.hash&&!token)history.replaceState(null,'',location.pathname+location.search);
+  if(token&&!legacyProfiles.some(profile=>profile.token===token))legacyProfiles.unshift({id:'legacy-link',name:'Meu perfil anterior',token});
+  setAuthMode('signin');
+  if(isStaticPreview){$('server-help').hidden=false;return;}
+  const session=await client.restoreSession();
+  if(session){await continueAccount();return;}
+  if(hadAccessLink&&!token)showWelcomeError('O acesso anterior está incompleto. Abra o endereço original para vincular seu histórico.');
+  if(legacyProfiles.length){$('welcome-intro-context').hidden=false;$('welcome-intro-context').textContent='Crie seu acesso com e-mail e senha para continuar com seu histórico.';}
+ }catch(error){showWelcomeError(error.message||'Não foi possível verificar sua conta. Tente entrar novamente.');}
+ finally{initializing=false;$('welcome-start').disabled=false;$('welcome-screen').removeAttribute('aria-busy');}
 }
 initialize().catch(error=>toast(error.message,'error'));
 setInterval(async()=>{if(!client.profile||document.hidden||modal.open||profileDirty||pageMotion.active||welcomeMotion.active||!$('welcome-transition').hidden)return;try{await client.refresh();if(lastAutoDate!==today()){const date=today(),candidate=structuredClone(client.profile);if(M.syncRecurrences(candidate,date).length)await client.mutate(()=>{});lastAutoDate=date;}if(view.page==='resumo'&&$('page-title'))$('page-title').textContent=greeting();}catch{}},15000);

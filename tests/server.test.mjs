@@ -4,9 +4,19 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { startServer } from '../server.mjs';
-import { addTransaction } from '../dist/model.mjs';
+import { createSQLiteStore } from '../storage/sqlite.mjs';
+import { addTransaction, createEmptyState, findOrCreateProfile } from '../dist/model.mjs';
+
+const AUTH_SECRET = 'finance-test-secret-2026-only-local-fixtures-very-long';
+const PASSWORD = 'Testing-2026!Password';
+const email = () => `finance-${randomBytes(8).toString('hex')}@example.com`;
+const accountIDs = new Map();
+const authorized = (cookie, extra = {}) => ({ Cookie: cookie, ...(accountIDs.has(cookie) ? { 'X-Finance-Account': accountIDs.get(cookie) } : {}), ...extra });
+const writeHeaders = (url, cookie, extra = {}) => authorized(cookie, { Origin: url, 'Content-Type': 'application/json', ...extra });
+const cookies = response => response.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
 
 async function fixture(t, options = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'financas-http-'));
@@ -18,7 +28,8 @@ async function fixture(t, options = {}) {
   await writeFile(join(directory, 'private.txt'), 'outside-public-folder');
   const servers = [];
   async function start() {
-    const server = await startServer({ dataDir, staticDir, host: '127.0.0.1', port: 0, ...options });
+    const server = await startServer({ dataDir, staticDir, host: '127.0.0.1', port: 0,
+      databaseURL: '', authSecret: AUTH_SECRET, authBaseURL: undefined, ...options });
     servers.push(server);
     return { server, url: `http://127.0.0.1:${server.address().port}` };
   }
@@ -29,43 +40,106 @@ async function fixture(t, options = {}) {
   return { ...await start(), start, dataDir, staticDir };
 }
 
-async function createProfile(url, name = 'Ana', initialSalary = undefined) {
+async function authRequest(url, path, body, cookie = '') {
+  return fetch(`${url}/api/auth/${path}`, { method: 'POST', headers: writeHeaders(url, cookie), body: JSON.stringify(body) });
+}
+async function signUp(url, name = 'Ana', address = email()) {
+  const response = await authRequest(url, 'sign-up/email', { name, email: address, password: PASSWORD });
+  assert.equal(response.status, 200, await response.clone().text());
+  const body = await response.json();
+  const cookie = cookies(response);
+  assert.ok(cookie.includes('finance.session_token='));
+  accountIDs.set(cookie, body.user.id);
+  return { ...body, cookie, email: address, response };
+}
+async function signIn(url, address, password = PASSWORD) {
+  const response = await authRequest(url, 'sign-in/email', { email: address, password });
+  const cookie = cookies(response);
+  if (response.status === 200 && cookie) accountIDs.set(cookie, (await response.clone().json()).user.id);
+  return { response, cookie };
+}
+async function createProfile(url, name = 'Ana', initialSalary = undefined, account = undefined) {
+  const owner = account ?? await signUp(url);
   const response = await fetch(`${url}/api/profiles`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, ...(initialSalary === undefined ? {} : { initialSalary }) }),
+    method: 'POST', headers: writeHeaders(url, owner.cookie),
+    body: JSON.stringify({ name, ...(initialSalary === undefined ? {} : { initialSalary }) }),
   });
-  assert.equal(response.status, 201);
+  assert.equal(response.status, 201, await response.clone().text());
   assert.equal(response.headers.get('cache-control'), 'no-store');
-  return response.json();
+  return { ...await response.json(), cookie: owner.cookie, account: owner };
+}
+async function putProfile(url, cookie, profile, revision) {
+  return fetch(`${url}/api/profile`, { method: 'PUT', headers: writeHeaders(url, cookie), body: JSON.stringify({ profile, revision }) });
+}
+async function getProfile(url, cookie) {
+  return fetch(`${url}/api/profile`, { headers: authorized(cookie) });
 }
 
-function authorized(token, extra = {}) { return { Authorization: `Bearer ${token}`, ...extra }; }
-async function putProfile(url, token, profile, revision) {
-  return fetch(`${url}/api/profile`, {
-    method: 'PUT', headers: authorized(token, { 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ profile, revision }),
-  });
+async function insertLegacy(dataDir, name = 'Perfil antigo') {
+  const store = createSQLiteStore(dataDir);
+  const profile = findOrCreateProfile(createEmptyState(), name);
+  const token = randomBytes(32).toString('base64url');
+  const hash = createHash('sha256').update(token).digest('hex');
+  try {
+    await store.insert(profile, hash);
+    profile.displayName = 'Histórico preservado';
+    await store.update(profile, hash, 1);
+  } finally { store.close(); }
+  return { profile, token, hash };
 }
 
-test('a profile is empty, stored privately, and readable with its personal token', async t => {
+test('email/password registration starts a private session without verification and asks for profile only once', async t => {
+  const { url, dataDir } = await fixture(t);
+  const account = await signUp(url, 'Ana');
+  assert.equal(account.user.email, account.email);
+  assert.equal(account.user.emailVerified, false);
+  const cookieHeader = account.response.headers.getSetCookie().find(value => value.startsWith('finance.session_token='));
+  assert.match(cookieHeader, /HttpOnly/i);
+  assert.match(cookieHeader, /SameSite=Lax/i);
+  assert.match(cookieHeader, /Path=\//i);
+  assert.equal((await getProfile(url, account.cookie)).status, 404);
+  const session = await fetch(`${url}/api/auth/get-session`, { headers: authorized(account.cookie) });
+  assert.equal(session.status, 200);
+  assert.equal((await session.json()).user.id, account.user.id);
+  const wrong = await signIn(url, account.email, 'WrongPassword123!');
+  assert.equal(wrong.response.status, 401);
+  assert.equal(wrong.cookie, '');
+  const correct = await signIn(url, account.email);
+  assert.equal(correct.response.status, 200);
+  assert.ok(correct.cookie);
+  const duplicate = await authRequest(url, 'sign-up/email', { name: 'Outra pessoa', email: account.email, password: PASSWORD });
+  assert.ok([400, 422].includes(duplicate.status));
+  const database = new DatabaseSync(join(dataDir, 'financas.sqlite'), { readOnly: true });
+  try {
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM finance_auth_user').get().count, 1);
+    const stored = database.prepare('SELECT password FROM finance_auth_account').get();
+    assert.equal(typeof stored.password, 'string');
+    assert.notEqual(stored.password, PASSWORD);
+    assert.equal(stored.password.includes(PASSWORD), false);
+  } finally { database.close(); }
+});
+
+test('a new profile is empty and accessible only through its account cookie', async t => {
   const { url, dataDir } = await fixture(t);
   const created = await createProfile(url, '  Ana   Maria ');
   assert.equal(created.profile.name, 'Ana Maria');
   assert.equal(created.revision, 1);
-  assert.equal(created.accessToken.length, 43);
+  assert.equal(Object.hasOwn(created, 'accessToken'), false);
   assert.equal(created.profile.transactions.length, 0);
   assert.equal(created.profile.recurrences.length, 0);
-  const response = await fetch(`${url}/api/profile`, { headers: authorized(created.accessToken) });
+  const response = await getProfile(url, created.cookie);
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { profile: created.profile, revision: 1 });
   const database = new DatabaseSync(join(dataDir, 'financas.sqlite'), { readOnly: true });
   try {
     const row = database.prepare('SELECT * FROM profiles').get();
     assert.equal(row.token_hash.length, 64);
-    assert.equal(JSON.stringify(row).includes(created.accessToken), false);
+    assert.equal(row.owner_user_id, created.account.user.id);
+    assert.equal(JSON.stringify(row).includes(created.cookie), false);
   } finally { database.close(); }
 });
 
-test('profile and received initial salary are stored atomically in the first revision', async t => {
+test('initial salary is atomic and repeating setup or login never adds it again', async t => {
   const { url, dataDir } = await fixture(t);
   const created = await createProfile(url, 'Ana', { amount: 347850, date: '2026-10-06' });
   assert.equal(created.revision, 1);
@@ -79,162 +153,241 @@ test('profile and received initial salary are stored atomically in the first rev
   assert.equal(salary.recurrenceId, null);
   assert.equal(salary.occurrence, null);
   assert.equal(created.profile.categories.find(category => category.id === salary.categoryId).name, 'Salário');
+  for (let index = 0; index < 3; index += 1) {
+    const retry = await fetch(`${url}/api/profiles`, { method: 'POST', headers: writeHeaders(url, created.cookie),
+      body: JSON.stringify({ name: 'Nome de tentativa', initialSalary: { amount: 999, date: '2026-10-07' } }) });
+    assert.equal(retry.status, 200);
+    assert.deepEqual(await retry.json(), { profile: created.profile, revision: 1 });
+  }
+  const returning = await signIn(url, created.account.email);
+  assert.equal(returning.response.status, 200);
+  const returned = await (await getProfile(url, returning.cookie)).json();
+  assert.equal(returned.profile.transactions.length, 1);
+  assert.equal(returned.profile.transactions[0].id, salary.id);
+  assert.equal(returned.revision, 1);
   const database = new DatabaseSync(join(dataDir, 'financas.sqlite'), { readOnly: true });
   try {
     const row = database.prepare('SELECT revision, data FROM profiles').get();
+    assert.equal(database.prepare('SELECT COUNT(*) AS count FROM profiles').get().count, 1);
     assert.equal(row.revision, 1);
     assert.deepEqual(JSON.parse(row.data), created.profile);
   } finally { database.close(); }
-  for (let index = 0; index < 3; index += 1) {
-    const returned = await fetch(`${url}/api/profile`, { headers: authorized(created.accessToken) }).then(response => response.json());
-    assert.equal(returned.profile.transactions.length, 1);
-    assert.equal(returned.profile.transactions[0].id, salary.id);
-    assert.equal(returned.revision, 1);
-  }
 });
 
-test('zero initial salary creates an empty profile but still requires a real calendar date', async t => {
+test('zero salary creates no transaction but still requires a real calendar date', async t => {
   const { url } = await fixture(t);
-  const created = await createProfile(url, 'Sem salário', { amount: 0, date: '2024-02-29' });
+  const account = await signUp(url);
+  const invalid = await fetch(`${url}/api/profiles`, { method: 'POST', headers: writeHeaders(url, account.cookie),
+    body: JSON.stringify({ name: 'Data impossível', initialSalary: { amount: 0, date: '2026-02-29' } }) });
+  assert.equal(invalid.status, 400);
+  const created = await createProfile(url, 'Sem salário', { amount: 0, date: '2024-02-29' }, account);
   assert.equal(created.profile.transactions.length, 0);
   assert.equal(created.revision, 1);
-  const response = await fetch(`${url}/api/profiles`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: 'Data impossível', initialSalary: { amount: 0, date: '2026-02-29' } }),
-  });
-  assert.equal(response.status, 400);
 });
 
-test('invalid initial salaries reject creation before any profile is inserted', async t => {
+test('invalid initial salaries never insert a financial profile', async t => {
   const { url, dataDir } = await fixture(t);
+  const account = await signUp(url);
   const valid = { amount: 500000, date: '2026-10-06' };
-  const invalid = [
-    null, [], {}, { amount: 1 }, { date: valid.date },
+  const invalid = [null, [], {}, { amount: 1 }, { date: valid.date },
     { ...valid, amount: -1 }, { ...valid, amount: 1.5 }, { ...valid, amount: '100' },
     { ...valid, amount: null }, { ...valid, amount: 1_000_000_000_001 },
     { ...valid, date: '2026-02-29' }, { ...valid, date: '2026-04-31' },
     { ...valid, date: '1899-12-31' }, { ...valid, date: '10000-01-01' },
     { ...valid, date: '2026-10-06T00:00:00Z' }, { ...valid, date: 20261006 },
     { ...valid, status: 'paid' }, { ...valid, accessToken: 'secret' },
-    JSON.parse('{"amount":100,"date":"2026-10-06","__proto__":{"polluted":true}}'),
-  ];
+    JSON.parse('{"amount":100,"date":"2026-10-06","__proto__":{"polluted":true}}')];
   await fetch(`${url}/api/health`);
   const database = new DatabaseSync(join(dataDir, 'financas.sqlite'), { readOnly: true });
   try {
     for (const initialSalary of invalid) {
-      const response = await fetch(`${url}/api/profiles`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Não inserir', initialSalary }),
-      });
+      const response = await fetch(`${url}/api/profiles`, { method: 'POST', headers: writeHeaders(url, account.cookie),
+        body: JSON.stringify({ name: 'Não inserir', initialSalary }) });
       assert.equal(response.status, 400, JSON.stringify(initialSalary));
       assert.equal(database.prepare('SELECT COUNT(*) AS count FROM profiles').get().count, 0);
     }
     assert.equal({}.polluted, undefined);
-    await createProfile(url, 'Válido após erros', { amount: 1_000_000_000_000, date: '9999-12-31' });
+    await createProfile(url, 'Válido após erros', { amount: 1_000_000_000_000, date: '9999-12-31' }, account);
     assert.equal(database.prepare('SELECT COUNT(*) AS count FROM profiles').get().count, 1);
   } finally { database.close(); }
 });
 
-test('same-name family profiles have independent ownership and data', async t => {
+test('family accounts with the same name remain isolated and cannot alter another account profile', async t => {
   const { url } = await fixture(t);
   const first = await createProfile(url, 'Ana');
   const second = await createProfile(url, 'Ana');
   assert.notEqual(first.profile.id, second.profile.id);
-  assert.notEqual(first.accessToken, second.accessToken);
+  assert.notEqual(first.account.user.id, second.account.user.id);
   first.profile.displayName = 'Ana principal';
-  assert.equal((await putProfile(url, first.accessToken, first.profile, 1)).status, 200);
-  const other = await fetch(`${url}/api/profile`, { headers: authorized(second.accessToken) });
-  assert.deepEqual(await other.json(), { profile: second.profile, revision: 1 });
-  assert.equal((await putProfile(url, first.accessToken, second.profile, 2)).status, 403);
+  assert.equal((await putProfile(url, first.cookie, first.profile, 1)).status, 200);
+  assert.deepEqual(await (await getProfile(url, second.cookie)).json(), { profile: second.profile, revision: 1 });
+  assert.equal((await putProfile(url, first.cookie, second.profile, 2)).status, 403);
+  const tampered = first.cookie.slice(0, -1) + (first.cookie.endsWith('a') ? 'b' : 'a');
+  assert.equal((await getProfile(url, tampered)).status, 401);
 });
 
-test('independent clients with the same token see synchronized financial changes', async t => {
+test('a cookie switched in another tab cannot read, create or change the expected account', async t => {
+  const { url } = await fixture(t);
+  const first = await createProfile(url, 'Conta original', { amount: 300000, date: '2026-10-07' });
+  const second = await signUp(url);
+  assert.equal((await fetch(`${url}/api/profile`, { headers: { Cookie: first.cookie } })).status, 401);
+  const switched = writeHeaders(url, second.cookie, { 'X-Finance-Account': first.account.user.id });
+  assert.equal((await fetch(`${url}/api/profile`, { headers: switched })).status, 401);
+  assert.equal((await fetch(`${url}/api/profiles`, { method: 'POST', headers: switched,
+    body: JSON.stringify({ name: 'Não criar na conta errada', initialSalary: { amount: 12345, date: '2026-10-07' } }) })).status, 401);
+  assert.equal((await fetch(`${url}/api/profile`, { method: 'PUT', headers: switched,
+    body: JSON.stringify({ profile: { ...first.profile, displayName: 'Não modificar' }, revision: 1 }) })).status, 401);
+  assert.equal((await fetch(`${url}/api/profile/claim`, { method: 'POST', headers: switched,
+    body: JSON.stringify({ legacyToken: 'a'.repeat(43) }) })).status, 401);
+  assert.equal((await getProfile(url, second.cookie)).status, 404);
+  assert.deepEqual(await (await getProfile(url, first.cookie)).json(), { profile: first.profile, revision: 1 });
+});
+test('independent email/password sessions synchronize financial changes', async t => {
   const { url } = await fixture(t);
   const created = await createProfile(url);
-  const clientOne = await fetch(`${url}/api/profile`, { headers: authorized(created.accessToken) }).then(response => response.json());
-  addTransaction(clientOne.profile, {
-    description: 'Mercado', type: 'expense', amount: 18450, date: '2026-10-05',
-    categoryId: clientOne.profile.categories.find(category => category.name === 'Alimentação').id, status: 'paid',
-  });
-  const saved = await putProfile(url, created.accessToken, clientOne.profile, clientOne.revision);
-  assert.equal(saved.status, 200);
-  const clientTwo = await fetch(`${url}/api/profile`, { headers: authorized(created.accessToken) }).then(response => response.json());
+  const secondSession = await signIn(url, created.account.email);
+  assert.equal(secondSession.response.status, 200);
+  const clientOne = await (await getProfile(url, created.cookie)).json();
+  addTransaction(clientOne.profile, { description: 'Mercado', type: 'expense', amount: 18450, date: '2026-10-05',
+    categoryId: clientOne.profile.categories.find(category => category.name === 'Alimentação').id, status: 'paid' });
+  assert.equal((await putProfile(url, created.cookie, clientOne.profile, clientOne.revision)).status, 200);
+  const clientTwo = await (await getProfile(url, secondSession.cookie)).json();
   assert.equal(clientTwo.revision, 2);
   assert.equal(clientTwo.profile.transactions[0].description, 'Mercado');
   assert.equal(clientTwo.profile.transactions[0].amount, 18450);
 });
 
-test('a stale revision cannot overwrite changes from another device', async t => {
+test('a stale revision cannot overwrite another device’s changes', async t => {
   const { url } = await fixture(t);
   const created = await createProfile(url);
-  const first = structuredClone(created.profile);
-  const stale = structuredClone(created.profile);
-  first.displayName = 'Primeiro aparelho';
-  stale.displayName = 'Versão antiga';
-  assert.equal((await putProfile(url, created.accessToken, first, 1)).status, 200);
-  const conflict = await putProfile(url, created.accessToken, stale, 1);
+  const first = { ...created.profile, displayName: 'Primeiro aparelho' };
+  const stale = { ...created.profile, displayName: 'Versão antiga' };
+  assert.equal((await putProfile(url, created.cookie, first, 1)).status, 200);
+  const conflict = await putProfile(url, created.cookie, stale, 1);
   assert.equal(conflict.status, 409);
   const current = await conflict.json();
   assert.equal(current.revision, 2);
   assert.equal(current.profile.displayName, 'Primeiro aparelho');
-  const response = await fetch(`${url}/api/profile`, { headers: authorized(created.accessToken) });
-  assert.equal((await response.json()).profile.displayName, 'Primeiro aparelho');
+  assert.equal((await (await getProfile(url, created.cookie)).json()).profile.displayName, 'Primeiro aparelho');
 });
 
 test('simultaneous saves of one revision allow only one update', async t => {
   const { url } = await fixture(t);
   const created = await createProfile(url);
-  const versions = ['Celular', 'Computador'].map(displayName => ({ ...created.profile, displayName }));
-  const responses = await Promise.all(versions.map(profile => putProfile(url, created.accessToken, profile, 1)));
+  const responses = await Promise.all(['Celular', 'Computador'].map(displayName => putProfile(url, created.cookie, { ...created.profile, displayName }, 1)));
   assert.deepEqual(responses.map(response => response.status).sort(), [200, 409]);
-  const current = await fetch(`${url}/api/profile`, { headers: authorized(created.accessToken) }).then(response => response.json());
-  assert.equal(current.revision, 2);
+  assert.equal((await (await getProfile(url, created.cookie)).json()).revision, 2);
 });
 
-test('invalid data cannot change a profile or smuggle credentials into its backup', async t => {
+test('invalid financial data cannot change a profile or include credentials in its backup', async t => {
   const { url } = await fixture(t);
   const created = await createProfile(url);
-  for (const profile of [
-    { ...created.profile, accessToken: created.accessToken },
-    { ...created.profile, name: '' },
-    { ...created.profile, categories: [], transactions: [{ amount: -100 }] },
-  ]) {
-    assert.equal((await putProfile(url, created.accessToken, profile, 1)).status, 400);
+  for (const profile of [{ ...created.profile, accessToken: 'secret' }, { ...created.profile, password: PASSWORD },
+    { ...created.profile, sessionToken: created.cookie }, { ...created.profile, name: '' },
+    { ...created.profile, categories: [], transactions: [{ amount: -100 }] }]) {
+    assert.equal((await putProfile(url, created.cookie, profile, 1)).status, 400);
   }
-  for (const revision of [0, -1, 1.5, '1', null]) {
-    assert.equal((await putProfile(url, created.accessToken, created.profile, revision)).status, 400);
-  }
-  const current = await fetch(`${url}/api/profile`, { headers: authorized(created.accessToken) }).then(response => response.json());
-  assert.deepEqual(current, { profile: created.profile, revision: 1 });
+  for (const revision of [0, -1, 1.5, '1', null]) assert.equal((await putProfile(url, created.cookie, created.profile, revision)).status, 400);
+  assert.deepEqual(await (await getProfile(url, created.cookie)).json(), { profile: created.profile, revision: 1 });
 });
 
-test('profiles and tokens survive a server restart', async t => {
+test('accounts, cookies and completed profile survive a server restart', async t => {
   const fixtureData = await fixture(t);
-  const created = await createProfile(fixtureData.url);
+  const created = await createProfile(fixtureData.url, 'Ana', { amount: 300000, date: '2026-10-07' });
   created.profile.displayName = 'Ana persistida';
-  assert.equal((await putProfile(fixtureData.url, created.accessToken, created.profile, 1)).status, 200);
+  assert.equal((await putProfile(fixtureData.url, created.cookie, created.profile, 1)).status, 200);
   await new Promise(resolve => fixtureData.server.close(resolve));
   const restarted = await fixtureData.start();
-  const response = await fetch(`${restarted.url}/api/profile`, { headers: authorized(created.accessToken) });
+  assert.deepEqual(await (await getProfile(restarted.url, created.cookie)).json(), { profile: created.profile, revision: 2 });
+  const returning = await signIn(restarted.url, created.account.email);
+  assert.equal(returning.response.status, 200);
+  const response = await getProfile(restarted.url, returning.cookie);
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { profile: created.profile, revision: 2 });
+  assert.equal((await response.json()).profile.transactions.length, 1);
 });
 
-test('name and URL parameters never grant access to an existing profile', async t => {
+test('logout revokes the saved session cookie', async t => {
   const { url } = await fixture(t);
   const created = await createProfile(url);
-  for (const headers of [{}, authorized('x'.repeat(43)), { Authorization: created.accessToken }]) {
+  const response = await authRequest(url, 'sign-out', {}, created.cookie);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('set-cookie'), /Max-Age=0/i);
+  assert.equal((await getProfile(url, created.cookie)).status, 401);
+  const session = await fetch(`${url}/api/auth/get-session`, { headers: authorized(created.cookie) });
+  assert.equal(await session.json(), null);
+  const returning = await signIn(url, created.account.email);
+  assert.equal(returning.response.status, 200);
+  assert.equal((await getProfile(url, returning.cookie)).status, 200);
+});
+
+test('Bearer tokens, names and URL parameters never replace account authentication', async t => {
+  const { url, dataDir } = await fixture(t);
+  const legacy = await insertLegacy(dataDir);
+  for (const headers of [{}, { Authorization: `Bearer ${legacy.token}` }, { Authorization: legacy.token }]) {
     assert.equal((await fetch(`${url}/api/profile`, { headers })).status, 401);
   }
-  for (const query of [`name=Ana`, `key=${created.accessToken}`, `token=${created.accessToken}`, `accessToken=${created.accessToken}`]) {
+  assert.equal((await fetch(`${url}/api/profiles`, { method: 'POST', headers: { Origin: url, 'Content-Type': 'application/json' }, body: '{"name":"Ana"}' })).status, 401);
+  for (const query of ['name=Ana', `key=${legacy.token}`, `token=${legacy.token}`, `accessToken=${legacy.token}`]) {
     const response = await fetch(`${url}/api/profile?${query}`);
     assert.equal(response.status, 400);
-    assert.equal((await response.text()).includes(created.accessToken), false);
+    assert.equal((await response.text()).includes(legacy.token), false);
   }
   assert.equal((await fetch(`${url}/api/profiles`)).status, 405);
 });
 
-test('static assets have correct MIME, HEAD support, and no access outside dist', async t => {
+test('financial writes and authentication reject foreign or missing Origin', async t => {
+  const { url } = await fixture(t);
+  const created = await createProfile(url);
+  for (const origin of ['https://attacker.example', undefined]) {
+    const headers = authorized(created.cookie, { 'Content-Type': 'application/json', ...(origin ? { Origin: origin } : {}) });
+    for (const [path, method, body] of [
+      ['/api/profile', 'PUT', { profile: { ...created.profile, name: 'Modificado' }, revision: 1 }],
+      ['/api/profiles', 'POST', { name: 'Intruso' }], ['/api/profile/claim', 'POST', { legacyToken: 'a'.repeat(43) }],
+      ['/api/auth/sign-in/email', 'POST', { email: created.account.email, password: PASSWORD }],
+      ['/api/auth/sign-out', 'POST', {}],
+    ]) assert.equal((await fetch(`${url}${path}`, { method, headers, body: JSON.stringify(body) })).status, 403);
+  }
+  assert.deepEqual(await (await getProfile(url, created.cookie)).json(), { profile: created.profile, revision: 1 });
+});
+
+test('legacy history is linked only after login, preserves data and revokes link access', async t => {
+  const { url, dataDir } = await fixture(t);
+  const legacy = await insertLegacy(dataDir);
+  const body = JSON.stringify({ legacyToken: legacy.token });
+  assert.equal((await fetch(`${url}/api/profile/claim`, { method: 'POST', headers: { Origin: url, 'Content-Type': 'application/json' }, body })).status, 401);
+  const account = await signUp(url);
+  const claim = await fetch(`${url}/api/profile/claim`, { method: 'POST', headers: writeHeaders(url, account.cookie), body });
+  assert.equal(claim.status, 200);
+  assert.deepEqual(await claim.json(), { profile: legacy.profile, revision: 2 });
+  assert.deepEqual(await (await getProfile(url, account.cookie)).json(), { profile: legacy.profile, revision: 2 });
+  const repeat = await fetch(`${url}/api/profile/claim`, { method: 'POST', headers: writeHeaders(url, account.cookie), body });
+  assert.equal(repeat.status, 200);
+  const another = await signUp(url);
+  const denied = await fetch(`${url}/api/profile/claim`, { method: 'POST', headers: writeHeaders(url, another.cookie), body });
+  assert.equal(denied.status, 422);
+  assert.equal((await getProfile(url, another.cookie)).status, 404);
+  assert.equal((await fetch(`${url}/api/profile`, { headers: { Authorization: `Bearer ${legacy.token}` } })).status, 401);
+  const database = new DatabaseSync(join(dataDir, 'financas.sqlite'), { readOnly: true });
+  try {
+    const row = database.prepare('SELECT token_hash, owner_user_id FROM profiles WHERE id = ?').get(legacy.profile.id);
+    assert.equal(row.owner_user_id, account.user.id);
+    assert.notEqual(row.token_hash, legacy.hash);
+  } finally { database.close(); }
+});
+
+test('linking history cannot overwrite an already completed account profile', async t => {
+  const { url, dataDir } = await fixture(t);
+  const created = await createProfile(url, 'Perfil da conta', { amount: 12345, date: '2026-10-07' });
+  const legacy = await insertLegacy(dataDir);
+  const claim = await fetch(`${url}/api/profile/claim`, { method: 'POST', headers: writeHeaders(url, created.cookie), body: JSON.stringify({ legacyToken: legacy.token }) });
+  assert.equal(claim.status, 422);
+  assert.deepEqual(await (await getProfile(url, created.cookie)).json(), { profile: created.profile, revision: 1 });
+  const database = new DatabaseSync(join(dataDir, 'financas.sqlite'), { readOnly: true });
+  try { assert.equal(database.prepare('SELECT owner_user_id FROM profiles WHERE token_hash = ?').get(legacy.hash).owner_user_id, null); }
+  finally { database.close(); }
+});
+
+test('static assets retain MIME, HEAD support and private path isolation', async t => {
   const { url } = await fixture(t);
   const page = await fetch(url);
   assert.equal(page.status, 200);
@@ -242,8 +395,7 @@ test('static assets have correct MIME, HEAD support, and no access outside dist'
   assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
   assert.match(page.headers.get('content-security-policy'), /style-src 'self'; style-src-attr 'unsafe-inline'/);
   assert.match(page.headers.get('content-security-policy'), /script-src 'self';/);
-  const module = await fetch(`${url}/app.mjs`);
-  assert.match(module.headers.get('content-type'), /^text\/javascript/);
+  assert.match((await fetch(`${url}/app.mjs`)).headers.get('content-type'), /^text\/javascript/);
   const head = await fetch(`${url}/app.mjs`, { method: 'HEAD' });
   assert.equal(head.status, 200);
   assert.ok(Number(head.headers.get('content-length')) > 0);
@@ -255,42 +407,39 @@ test('static assets have correct MIME, HEAD support, and no access outside dist'
   }
 });
 
-test('health, malformed requests, allowed methods, and payload limits are handled', async t => {
+test('health, methods, malformed JSON and both declared/chunked body limits are handled', async t => {
   const { url } = await fixture(t, { maxBodyBytes: 1_024 });
   const health = await fetch(`${url}/api/health`);
   assert.equal(health.status, 200);
   assert.deepEqual(await health.json(), { ok: true });
   assert.equal((await fetch(`${url}/api/health`, { method: 'POST' })).status, 405);
   assert.equal((await fetch(`${url}/api/unknown`)).status, 404);
-  assert.equal((await fetch(`${url}/api/profiles`, { method: 'POST', body: '{}' })).status, 415);
-  assert.equal((await fetch(`${url}/api/profiles`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{' })).status, 400);
-  assert.equal((await fetch(`${url}/api/profiles`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Ana', token: 'hidden' }) })).status, 400);
-  const oversized = await fetch(`${url}/api/profiles`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'a'.repeat(2_048) }),
-  });
+  const account = await signUp(url);
+  assert.equal((await fetch(`${url}/api/profiles`, { method: 'POST', headers: authorized(account.cookie, { Origin: url }), body: '{}' })).status, 415);
+  assert.equal((await fetch(`${url}/api/profiles`, { method: 'POST', headers: writeHeaders(url, account.cookie), body: '{' })).status, 400);
+  assert.equal((await fetch(`${url}/api/profiles`, { method: 'POST', headers: writeHeaders(url, account.cookie), body: JSON.stringify({ name: 'Ana', token: 'hidden' }) })).status, 400);
+  const oversized = await fetch(`${url}/api/profiles`, { method: 'POST', headers: writeHeaders(url, account.cookie), body: JSON.stringify({ name: 'a'.repeat(2_048) }) });
   assert.equal(oversized.status, 413);
-  const chunked = await fetch(`${url}/api/profiles`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, duplex: 'half',
-    body: Readable.from(['{"name":"', 'a'.repeat(2_048), '"}']),
-  });
+  const chunked = await fetch(`${url}/api/profiles`, { method: 'POST', headers: writeHeaders(url, account.cookie), duplex: 'half', body: Readable.from(['{"name":"', 'a'.repeat(2_048), '"}']) });
   assert.equal(chunked.status, 413);
+  const authOversized = await authRequest(url, 'sign-up/email', { name: 'a'.repeat(17_000), email: email(), password: PASSWORD });
+  assert.equal(authOversized.status, 413);
+  assert.equal((await fetch(`${url}/api/auth/reset-password`)).status, 404);
 });
 
-test('valid profile payloads above the former 2.5 MB limit can synchronize', async t => {
+test('valid financial payloads above the former 2.5 MB limit still synchronize locally', async t => {
   const { url } = await fixture(t);
   const created = await createProfile(url);
   const expenseCategory = created.profile.categories.find(category => category.type === 'expense');
-  for (let index = 0; index < 9_000; index += 1) {
-    created.profile.transactions.push({
-      id: `transaction_bulk_${index}`, description: `Registro ${index} ${'a'.repeat(100)}`,
-      type: 'expense', amount: 100, date: '2026-10-05', categoryId: expenseCategory.id,
-      status: 'paid', recurrenceId: null, occurrence: null,
-    });
-  }
+  for (let index = 0; index < 9_000; index += 1) created.profile.transactions.push({
+    id: `transaction_bulk_${index}`, description: `Registro ${index} ${'a'.repeat(100)}`,
+    type: 'expense', amount: 100, date: '2026-10-05', categoryId: expenseCategory.id,
+    status: 'paid', recurrenceId: null, occurrence: null,
+  });
   const length = Buffer.byteLength(JSON.stringify({ profile: created.profile, revision: 1 }));
   assert.ok(length > 2_500_000);
   assert.ok(length < 12_000_000);
-  const response = await putProfile(url, created.accessToken, created.profile, 1);
+  const response = await putProfile(url, created.cookie, created.profile, 1);
   assert.equal(response.status, 200);
   const saved = await response.json();
   assert.equal(saved.revision, 2);
