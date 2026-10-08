@@ -3,7 +3,14 @@ export const ACTIVITY_INTERVAL_MS = 30 * 1000;
 
 /** Only real interactions renew a session. Wall-clock checks also cover sleeping tabs. */
 export class IdleLockController {
-  constructor({ touch, onLock, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, broadcast = () => {} }) {
+  constructor({
+    touch,
+    onLock,
+    now = Date.now,
+    setTimer = setTimeout,
+    clearTimer = clearTimeout,
+    broadcast = () => {},
+  }) {
     Object.assign(this, { touch, onLock, now, setTimer, clearTimer, broadcast });
     this.generation = 0;
   }
@@ -11,7 +18,9 @@ export class IdleLockController {
     this.stop();
     this.accountId = accountId;
     this.lastActivity = this.now();
-    this.serverDeadline = this.now() + (Number.isFinite(remainingMs) ? Math.max(0, Math.min(IDLE_TIMEOUT_MS, remainingMs)) : 0);
+    this.serverDeadline =
+      this.now() +
+      (Number.isFinite(remainingMs) ? Math.max(0, Math.min(IDLE_TIMEOUT_MS, remainingMs)) : 0);
     this.lastTouch = this.now() - ACTIVITY_INTERVAL_MS;
     this.lastBroadcast = -Infinity;
     this.arm();
@@ -24,7 +33,9 @@ export class IdleLockController {
     this.accountId = null;
     this.touching = false;
   }
-  deadline() { return Math.min(this.lastActivity + IDLE_TIMEOUT_MS, this.serverDeadline); }
+  deadline() {
+    return Math.min(this.lastActivity + IDLE_TIMEOUT_MS, this.serverDeadline);
+  }
   check() {
     if (!this.accountId) return false;
     if (this.now() < this.deadline()) return true;
@@ -35,30 +46,44 @@ export class IdleLockController {
     if (!this.accountId) return;
     const accountId = this.accountId;
     this.stop();
-    if (notify) this.broadcast({ type: 'lock', accountId });
+    if (notify) this.broadcast({ type: "lock", accountId });
     this.onLock();
   }
   arm() {
     this.clearTimer(this.timer);
-    if (this.accountId) this.timer = this.setTimer(() => { if (this.check()) this.arm(); }, Math.max(1, this.deadline() - this.now()));
+    if (this.accountId)
+      this.timer = this.setTimer(
+        () => {
+          if (this.check()) this.arm();
+        },
+        Math.max(1, this.deadline() - this.now()),
+      );
   }
   activity() {
     if (!this.check()) return false;
     this.lastActivity = this.now();
     if (this.now() - this.lastBroadcast >= 1000) {
       this.lastBroadcast = this.now();
-      this.broadcast({ type: 'activity', accountId: this.accountId, at: this.lastActivity });
+      this.broadcast({ type: "activity", accountId: this.accountId, at: this.lastActivity });
     }
     this.arm();
     if (this.now() - this.lastTouch >= ACTIVITY_INTERVAL_MS) this.renew();
     else if (!this.trailing) {
-      this.trailing = this.setTimer(() => { this.trailing = null; if (this.check()) this.renew(); }, ACTIVITY_INTERVAL_MS - (this.now() - this.lastTouch));
+      this.trailing = this.setTimer(
+        () => {
+          this.trailing = null;
+          if (this.check()) this.renew();
+        },
+        ACTIVITY_INTERVAL_MS - (this.now() - this.lastTouch),
+      );
     }
     return true;
   }
   async renew() {
     if (!this.accountId || this.touching) return;
-    const generation = this.generation, accountId = this.accountId, sentAt = this.now();
+    const generation = this.generation,
+      accountId = this.accountId,
+      sentAt = this.now();
     this.touching = true;
     this.lastTouch = sentAt;
     try {
@@ -67,7 +92,7 @@ export class IdleLockController {
       if (!Number.isFinite(idleRemainingMs) || idleRemainingMs < 0) return;
       // Deduct the full round trip: a slow response must not extend the server's deadline.
       this.serverDeadline = sentAt + Math.min(IDLE_TIMEOUT_MS, idleRemainingMs);
-      this.broadcast({ type: 'renewed', accountId, at: sentAt, remainingMs: idleRemainingMs });
+      this.broadcast({ type: "renewed", accountId, at: sentAt, remainingMs: idleRemainingMs });
       this.arm();
     } catch (error) {
       if (generation === this.generation && error.status === 401) this.lock();
@@ -78,11 +103,27 @@ export class IdleLockController {
   }
   receive(message) {
     if (!message || !this.accountId || message.accountId !== this.accountId) return;
-    if (message.type === 'lock') { this.lock(false); return; }
-    if (!this.check() || !Number.isFinite(message.at) || message.at > this.now() + 1000 || this.now() - message.at > IDLE_TIMEOUT_MS) return;
-    if (message.type === 'activity') this.lastActivity = Math.max(this.lastActivity, message.at);
-    if (message.type === 'renewed' && Number.isFinite(message.remainingMs) && message.remainingMs >= 0) {
-      this.serverDeadline = Math.max(this.serverDeadline, message.at + Math.min(IDLE_TIMEOUT_MS, message.remainingMs));
+    if (message.type === "lock") {
+      this.lock(false);
+      return;
+    }
+    if (
+      !this.check() ||
+      !Number.isFinite(message.at) ||
+      message.at > this.now() + 1000 ||
+      this.now() - message.at > IDLE_TIMEOUT_MS
+    )
+      return;
+    if (message.type === "activity") this.lastActivity = Math.max(this.lastActivity, message.at);
+    if (
+      message.type === "renewed" &&
+      Number.isFinite(message.remainingMs) &&
+      message.remainingMs >= 0
+    ) {
+      this.serverDeadline = Math.max(
+        this.serverDeadline,
+        message.at + Math.min(IDLE_TIMEOUT_MS, message.remainingMs),
+      );
     }
     this.arm();
   }

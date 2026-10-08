@@ -1,5 +1,6 @@
 export const SUMMARY_LOADER_DURATION = 3000;
-const lessMotion = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+const lessMotion = () =>
+  globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 /** Each screen group owns its animations; the latest navigation wins. */
 export function createTransitionController() {
@@ -21,25 +22,48 @@ export function createTransitionController() {
   }
   function animate(element, frames, duration) {
     if (!element?.animate || lessMotion()) return Promise.resolve();
-    const animation = element.animate(frames, { duration, easing: 'cubic-bezier(.2,.75,.2,1)', fill: 'both' });
+    const animation = element.animate(frames, {
+      duration,
+      easing: "cubic-bezier(.2,.75,.2,1)",
+      fill: "both",
+    });
     animations.add(animation);
     return animation.finished.catch(() => {});
   }
   return {
-    get active() { return active; },
-    cancel() { version += 1; release(); },
+    get active() {
+      return active;
+    },
+    cancel() {
+      version += 1;
+      release();
+    },
     async run(outgoing, commit, incoming, { direction = 1 } = {}) {
       this.cancel();
       const current = version;
       active = true;
       lock(outgoing);
       try {
-        await animate(outgoing, [{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: `translateY(${-6 * direction}px)` }], 140);
+        await animate(
+          outgoing,
+          [
+            { opacity: 1, transform: "translateY(0)" },
+            { opacity: 0, transform: `translateY(${-6 * direction}px)` },
+          ],
+          140,
+        );
         if (current !== version) return false;
         commit();
         const target = incoming();
         lock(target);
-        await animate(target, [{ opacity: 0, transform: `translateY(${12 * direction}px)` }, { opacity: 1, transform: 'translateY(0)' }], 280);
+        await animate(
+          target,
+          [
+            { opacity: 0, transform: `translateY(${12 * direction}px)` },
+            { opacity: 1, transform: "translateY(0)" },
+          ],
+          280,
+        );
         return current === version;
       } finally {
         if (current === version) release();
@@ -50,5 +74,5 @@ export function createTransitionController() {
 
 /** Start when the loader becomes visible; appearance preferences preserve its duration. */
 export function waitForSummaryLoader() {
-  return new Promise(resolve => setTimeout(resolve, SUMMARY_LOADER_DURATION));
+  return new Promise((resolve) => setTimeout(resolve, SUMMARY_LOADER_DURATION));
 }

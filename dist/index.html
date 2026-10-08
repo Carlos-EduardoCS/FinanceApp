@@ -1,187 +1,350 @@
 <!doctype html>
 <html lang="pt-BR">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#111315">
-  <meta name="description" content="Organize suas receitas, despesas e contas recorrentes em um perfil pessoal, com uma visão clara das suas finanças.">
-  <title></title>
-  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./fonts/poppins.css">
-  <link rel="stylesheet" href="./styles.css">
-  <link rel="stylesheet" href="./welcome-wallpaper.css">
-  <script src="./app.mjs" type="module"></script>
-</head>
-<body data-theme="dark">
-  <section id="welcome-screen" class="welcome-screen" aria-labelledby="welcome-title">
-    <div class="welcome-wallpaper" aria-hidden="true"></div>
-    <section class="welcome-card" aria-labelledby="welcome-title">
-      <div id="welcome-intro">
-        <span class="welcome-icon" data-icon="hand" aria-hidden="true"></span>
-        <h1 id="welcome-title" class="welcome-title">Seja bem-vindo!</h1>
-        <p class="welcome-subtitle">  </p>
-        <p class="welcome-intro-help"> Organize suas entradas, despesas e defina metas. </p>
-        <button id="welcome-start" class="primary-button welcome-start" type="button" disabled>
-          Vamos começar
-          <span data-icon="arrow" aria-hidden="true"></span>
-        </button>
-        <p id="welcome-intro-context" class="input-help" hidden></p>
-
-      </div>
-      <div id="welcome-auth" hidden>
-        <p class="welcome-step-label">Seu acesso</p>
-        <h1 id="auth-title" class="setup-title" tabindex="-1">Entre na sua conta</h1>
-        <p id="auth-subtitle" class="welcome-subtitle">Suas finanças, em qualquer aparelho.</p>
-        <div class="segmented auth-mode" role="group" aria-label="Acessar sua conta">
-          <button id="auth-signin" class="segment active" type="button" data-auth-mode="signin" aria-pressed="true">Entrar</button>
-          <button id="auth-signup" class="segment" type="button" data-auth-mode="signup" aria-pressed="false">Criar conta</button>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#111315" />
+    <meta
+      name="description"
+      content="Organize suas receitas, despesas e contas recorrentes em um perfil pessoal, com uma visão clara das suas finanças."
+    />
+    <title></title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./fonts/poppins.css" />
+    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./welcome-wallpaper.css" />
+    <script src="./app.mjs" type="module"></script>
+  </head>
+  <body data-theme="dark">
+    <section id="welcome-screen" class="welcome-screen" aria-labelledby="welcome-title">
+      <div class="welcome-wallpaper" aria-hidden="true"></div>
+      <section class="welcome-card" aria-labelledby="welcome-title">
+        <div id="welcome-intro">
+          <span class="welcome-icon" data-icon="hand" aria-hidden="true"></span>
+          <h1 id="welcome-title" class="welcome-title">Seja bem-vindo!</h1>
+          <p class="welcome-subtitle"></p>
+          <p class="welcome-intro-help">Organize suas entradas, despesas e defina metas.</p>
+          <button id="welcome-start" class="primary-button welcome-start" type="button" disabled>
+            Vamos começar
+            <span data-icon="arrow" aria-hidden="true"></span>
+          </button>
+          <p id="welcome-intro-context" class="input-help" hidden></p>
         </div>
-        <form id="auth-form" class="welcome-form auth-form">
-          <label class="field" for="auth-email">E-mail
-            <input id="auth-email" name="email" type="email" maxlength="254" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="voce@exemplo.com" required>
-          </label>
-          <div class="field">
-            <label for="auth-password">Senha</label>
-            <span class="password-field">
-              <input id="auth-password" name="password" type="password" maxlength="128" autocomplete="current-password" placeholder="Sua senha" aria-describedby="auth-password-help" required>
-              <button id="auth-show-password" class="password-toggle" type="button" aria-controls="auth-password" aria-pressed="false" aria-label="Mostrar senha">Mostrar</button>
-            </span>
-            <span id="auth-password-help" class="input-help" hidden>Use uma senha com pelo menos 8 caracteres.</span>
+        <div id="welcome-auth" hidden>
+          <p class="welcome-step-label">Seu acesso</p>
+          <h1 id="auth-title" class="setup-title" tabindex="-1">Entre na sua conta</h1>
+          <p id="auth-subtitle" class="welcome-subtitle">Suas finanças, em qualquer aparelho.</p>
+          <div class="segmented auth-mode" role="group" aria-label="Acessar sua conta">
+            <button
+              id="auth-signin"
+              class="segment active"
+              type="button"
+              data-auth-mode="signin"
+              aria-pressed="true"
+            >
+              Entrar
+            </button>
+            <button
+              id="auth-signup"
+              class="segment"
+              type="button"
+              data-auth-mode="signup"
+              aria-pressed="false"
+            >
+              Criar conta
+            </button>
           </div>
-          <label id="auth-confirm-field" class="field" for="auth-confirm" hidden>Confirmar senha
-            <input id="auth-confirm" name="confirmPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="Digite a senha novamente" disabled>
-          </label>
-          <p id="auth-error" class="error-message" role="alert" hidden></p>
-          <button id="auth-submit" class="primary-button" type="submit">Entrar <span data-icon="arrow" aria-hidden="true"></span></button>
-          <button id="auth-back" class="text-button welcome-back" type="button">Voltar</button>
-        </form>
-        <p id="auth-context" class="welcome-footer">Entre com o mesmo e-mail e senha no celular ou no computador.</p>
-      </div>
-      <div id="welcome-locked" hidden>
-        <span class="welcome-icon" data-icon="wallet" aria-hidden="true"></span>
-        <p class="welcome-step-label">Sua privacidade</p>
-        <h1 id="lock-title" class="setup-title" tabindex="-1">App bloqueado</h1>
-        <p class="welcome-subtitle">Após 5 minutos sem atividade, suas finanças ficam protegidas.</p>
-        <p id="lock-account" class="lock-account"></p>
-        <form id="lock-form" class="welcome-form">
-          <input id="lock-email" name="username" type="email" autocomplete="username" hidden readonly>
-          <label class="field" for="lock-password">Sua senha de acesso
-            <input id="lock-password" name="password" type="password" minlength="8" maxlength="128" autocomplete="current-password" placeholder="Senha do cadastro" required>
-          </label>
-          <p id="lock-error" class="error-message" role="alert" hidden></p>
-          <button id="lock-submit" class="primary-button" type="submit">Desbloquear <span data-icon="arrow" aria-hidden="true"></span></button>
-          <button id="lock-other" class="text-button" type="button">Usar outra conta</button>
-        </form>
-        <p class="welcome-footer">Use a mesma senha que você escolheu ao criar sua conta.</p>
-        <p class="input-help">Por segurança, edições não salvas são descartadas ao bloquear.</p>
-      </div>
-      <div id="welcome-legacy" hidden>
-        <p class="welcome-step-label">Seu histórico</p>
-        <h1 id="legacy-title" class="setup-title" tabindex="-1">Vamos manter suas finanças</h1>
-        <p class="welcome-subtitle">Encontramos um acesso anterior. Escolha o perfil que pertence a você para vinculá-lo à sua conta.</p>
-        <div id="legacy-profiles" class="legacy-profiles"></div>
-        <p id="legacy-error" class="error-message" role="alert" hidden></p>
-        <p class="input-help legacy-help">Seu salário, suas despesas e seu histórico serão preservados. Nas próximas vezes, basta entrar com e-mail e senha.</p>
-        <button id="legacy-new" class="secondary-button legacy-new" type="button">Começar com um perfil novo</button>
-        <button id="legacy-signout" class="text-button welcome-back" type="button">Sair da conta</button>
-      </div>
-      <div id="welcome-details" hidden>
-      <p class="welcome-step-label">Suas informações</p>
-      <h1 id="details-title" class="setup-title" tabindex="-1">Vamos conhecer você</h1>
-      <p class="welcome-subtitle">Informe seu nome e salário para começar.</p>
-      <form id="welcome-form" class="welcome-form">
-        <div class="field">
-          <label for="welcome-name">Qual é o seu nome?</label>
-          <div class="input-wrap">
-            <span class="input-icon" data-icon="person" aria-hidden="true"></span>
-            <input id="welcome-name" name="name" type="text" maxlength="80" autocomplete="given-name" placeholder="Digite seu nome" aria-describedby="welcome-name-help" required>
-          </div>
-          <p id="welcome-name-help" class="input-help">Esse nome será usado na sua saudação.</p>
+          <form id="auth-form" class="welcome-form auth-form">
+            <label class="field" for="auth-email"
+              >E-mail
+              <input
+                id="auth-email"
+                name="email"
+                type="email"
+                maxlength="254"
+                inputmode="email"
+                autocomplete="username"
+                autocapitalize="none"
+                spellcheck="false"
+                placeholder="voce@exemplo.com"
+                required
+              />
+            </label>
+            <div class="field">
+              <label for="auth-password">Senha</label>
+              <span class="password-field">
+                <input
+                  id="auth-password"
+                  name="password"
+                  type="password"
+                  maxlength="128"
+                  autocomplete="current-password"
+                  placeholder="Sua senha"
+                  aria-describedby="auth-password-help"
+                  required
+                />
+                <button
+                  id="auth-show-password"
+                  class="password-toggle"
+                  type="button"
+                  aria-controls="auth-password"
+                  aria-pressed="false"
+                  aria-label="Mostrar senha"
+                >
+                  Mostrar
+                </button>
+              </span>
+              <span id="auth-password-help" class="input-help" hidden
+                >Use uma senha com pelo menos 8 caracteres.</span
+              >
+            </div>
+            <label id="auth-confirm-field" class="field" for="auth-confirm" hidden
+              >Confirmar senha
+              <input
+                id="auth-confirm"
+                name="confirmPassword"
+                type="password"
+                minlength="8"
+                maxlength="128"
+                autocomplete="new-password"
+                placeholder="Digite a senha novamente"
+                disabled
+              />
+            </label>
+            <p id="auth-error" class="error-message" role="alert" hidden></p>
+            <button id="auth-submit" class="primary-button" type="submit">
+              Entrar <span data-icon="arrow" aria-hidden="true"></span>
+            </button>
+            <button id="auth-back" class="text-button welcome-back" type="button">Voltar</button>
+          </form>
+          <p id="auth-context" class="welcome-footer">
+            Entre com o mesmo e-mail e senha no celular ou no computador.
+          </p>
         </div>
-        <div class="field welcome-salary-field">
-          <label for="welcome-salary">Qual é o seu salário?</label>
-          <div class="input-wrap">
-            <span class="input-icon" data-icon="wallet" aria-hidden="true"></span>
-            <input id="welcome-salary" name="salary" type="text" inputmode="decimal" maxlength="18" autocomplete="off" placeholder="Ex.: 3.000,00" aria-describedby="welcome-salary-help" required>
-          </div>
-          <p id="welcome-salary-help" class="input-help">Será somado às entradas deste mês. Informe 0 se não houver salário.</p>
+        <div id="welcome-locked" hidden>
+          <span class="welcome-icon" data-icon="wallet" aria-hidden="true"></span>
+          <p class="welcome-step-label">Sua privacidade</p>
+          <h1 id="lock-title" class="setup-title" tabindex="-1">App bloqueado</h1>
+          <p class="welcome-subtitle">
+            Após 5 minutos sem atividade, suas finanças ficam protegidas.
+          </p>
+          <p id="lock-account" class="lock-account"></p>
+          <form id="lock-form" class="welcome-form">
+            <input
+              id="lock-email"
+              name="username"
+              type="email"
+              autocomplete="username"
+              hidden
+              readonly
+            />
+            <label class="field" for="lock-password"
+              >Sua senha de acesso
+              <input
+                id="lock-password"
+                name="password"
+                type="password"
+                minlength="8"
+                maxlength="128"
+                autocomplete="current-password"
+                placeholder="Senha do cadastro"
+                required
+              />
+            </label>
+            <p id="lock-error" class="error-message" role="alert" hidden></p>
+            <button id="lock-submit" class="primary-button" type="submit">
+              Desbloquear <span data-icon="arrow" aria-hidden="true"></span>
+            </button>
+            <button id="lock-other" class="text-button" type="button">Usar outra conta</button>
+          </form>
+          <p class="welcome-footer">Use a mesma senha que você escolheu ao criar sua conta.</p>
+          <p class="input-help">Por segurança, edições não salvas são descartadas ao bloquear.</p>
         </div>
-        <button id="welcome-continue" class="primary-button" type="submit">
-          Ver meu resumo
-          <span data-icon="arrow" aria-hidden="true"></span>
-        </button>
-        <button id="welcome-back" class="text-button welcome-back" type="button">Sair da conta</button>
-        <p id="welcome-context" class="input-help">Você só precisa informar esses dados uma vez.</p>
-      </form>
-      <p class="welcome-footer">Depois, você pode adicionar outras entradas e suas despesas no resumo.</p>
-      </div>
-      <p id="server-help" class="error-message" role="alert" hidden>Esta prévia mostra apenas a interface. Para salvar seu perfil e abrir o resumo, <a id="server-help-link" href="http://127.0.0.1:4173/" target="_blank" rel="noopener">abra o aplicativo completo</a>. Se ele não abrir, execute iniciar.cmd na pasta FinanceApp.</p>
-      <p id="welcome-error" class="error-message" role="alert" hidden></p>
-      <noscript><p class="error-message">Ative o JavaScript no navegador para abrir seu perfil e organizar suas finanças.</p></noscript>
+        <div id="welcome-legacy" hidden>
+          <p class="welcome-step-label">Seu histórico</p>
+          <h1 id="legacy-title" class="setup-title" tabindex="-1">Vamos manter suas finanças</h1>
+          <p class="welcome-subtitle">
+            Encontramos um acesso anterior. Escolha o perfil que pertence a você para vinculá-lo à
+            sua conta.
+          </p>
+          <div id="legacy-profiles" class="legacy-profiles"></div>
+          <p id="legacy-error" class="error-message" role="alert" hidden></p>
+          <p class="input-help legacy-help">
+            Seu salário, suas despesas e seu histórico serão preservados. Nas próximas vezes, basta
+            entrar com e-mail e senha.
+          </p>
+          <button id="legacy-new" class="secondary-button legacy-new" type="button">
+            Começar com um perfil novo
+          </button>
+          <button id="legacy-signout" class="text-button welcome-back" type="button">
+            Sair da conta
+          </button>
+        </div>
+        <div id="welcome-details" hidden>
+          <p class="welcome-step-label">Suas informações</p>
+          <h1 id="details-title" class="setup-title" tabindex="-1">Vamos conhecer você</h1>
+          <p class="welcome-subtitle">Informe seu nome e salário para começar.</p>
+          <form id="welcome-form" class="welcome-form">
+            <div class="field">
+              <label for="welcome-name">Qual é o seu nome?</label>
+              <div class="input-wrap">
+                <span class="input-icon" data-icon="person" aria-hidden="true"></span>
+                <input
+                  id="welcome-name"
+                  name="name"
+                  type="text"
+                  maxlength="80"
+                  autocomplete="given-name"
+                  placeholder="Digite seu nome"
+                  aria-describedby="welcome-name-help"
+                  required
+                />
+              </div>
+              <p id="welcome-name-help" class="input-help">Esse nome será usado na sua saudação.</p>
+            </div>
+            <div class="field welcome-salary-field">
+              <label for="welcome-salary">Qual é o seu salário?</label>
+              <div class="input-wrap">
+                <span class="input-icon" data-icon="wallet" aria-hidden="true"></span>
+                <input
+                  id="welcome-salary"
+                  name="salary"
+                  type="text"
+                  inputmode="decimal"
+                  maxlength="18"
+                  autocomplete="off"
+                  placeholder="Ex.: 3.000,00"
+                  aria-describedby="welcome-salary-help"
+                  required
+                />
+              </div>
+              <p id="welcome-salary-help" class="input-help">
+                Será somado às entradas deste mês. Informe 0 se não houver salário.
+              </p>
+            </div>
+            <button id="welcome-continue" class="primary-button" type="submit">
+              Ver meu resumo
+              <span data-icon="arrow" aria-hidden="true"></span>
+            </button>
+            <button id="welcome-back" class="text-button welcome-back" type="button">
+              Sair da conta
+            </button>
+            <p id="welcome-context" class="input-help">
+              Você só precisa informar esses dados uma vez.
+            </p>
+          </form>
+          <p class="welcome-footer">
+            Depois, você pode adicionar outras entradas e suas despesas no resumo.
+          </p>
+        </div>
+        <p id="server-help" class="error-message" role="alert" hidden>
+          Esta prévia mostra apenas a interface. Para salvar seu perfil e abrir o resumo,
+          <a id="server-help-link" href="http://127.0.0.1:4173/" target="_blank" rel="noopener"
+            >abra o aplicativo completo</a
+          >. Se ele não abrir, execute iniciar.cmd na pasta FinanceApp.
+        </p>
+        <p id="welcome-error" class="error-message" role="alert" hidden></p>
+        <noscript
+          ><p class="error-message">
+            Ative o JavaScript no navegador para abrir seu perfil e organizar suas finanças.
+          </p></noscript
+        >
+      </section>
     </section>
-  </section>
 
-  <section id="welcome-transition" class="transition-screen" aria-labelledby="loader-status" hidden>
-    <div class="welcome-wallpaper" aria-hidden="true"></div>
-    <div class="transition-copy">
-      <div class="wrapper summary-loader" aria-hidden="true">
-        <div class="circle"></div>
-        <div class="circle"></div>
-        <div class="circle"></div>
-        <div class="shadow"></div>
-        <div class="shadow"></div>
-        <div class="shadow"></div>
+    <section
+      id="welcome-transition"
+      class="transition-screen"
+      aria-labelledby="loader-status"
+      hidden
+    >
+      <div class="welcome-wallpaper" aria-hidden="true"></div>
+      <div class="transition-copy">
+        <div class="wrapper summary-loader" aria-hidden="true">
+          <div class="circle"></div>
+          <div class="circle"></div>
+          <div class="circle"></div>
+          <div class="shadow"></div>
+          <div class="shadow"></div>
+          <div class="shadow"></div>
+        </div>
+        <p id="loader-status" class="sr-only" role="status" tabindex="-1">Preparando seu resumo…</p>
       </div>
-      <p id="loader-status" class="sr-only" role="status" tabindex="-1">Preparando seu resumo…</p>
+    </section>
+
+    <div id="app-shell" class="app-shell" hidden>
+      <aside id="sidebar" class="sidebar" aria-label="Navegação principal">
+        <div class="brand">
+          <span class="brand-icon" data-icon="wallet" aria-hidden="true"></span>
+          <span>Minhas Finanças</span>
+        </div>
+        <nav class="nav-links" aria-label="Abas do seu perfil">
+          <button class="nav-button active" type="button" data-page="resumo" aria-current="page">
+            <span data-icon="home" aria-hidden="true"></span>
+            <span>Resumo</span>
+          </button>
+          <button class="nav-button" type="button" data-page="movimentacoes">
+            <span data-icon="list" aria-hidden="true"></span>
+            <span>Movimentações</span>
+          </button>
+          <button class="nav-button" type="button" data-page="categorias">
+            <span data-icon="chart" aria-hidden="true"></span>
+            <span>Categorias</span>
+          </button>
+          <button class="nav-button" type="button" data-page="recorrentes">
+            <span data-icon="calendar" aria-hidden="true"></span>
+            <span>Contas recorrentes</span>
+          </button>
+          <button class="nav-button" type="button" data-page="perfil">
+            <span data-icon="person" aria-hidden="true"></span>
+            <span>Meu perfil</span>
+          </button>
+        </nav>
+        <div class="sidebar-bottom">
+          <button
+            id="profile-pill"
+            class="profile-pill"
+            type="button"
+            data-page="perfil"
+            aria-label="Abrir meu perfil"
+          ></button>
+          <p id="sync-status" class="sync-status" role="status">Sincronizado</p>
+          <button class="text-button" type="button" data-action="leave">
+            <span data-icon="exit" aria-hidden="true"></span>
+            <span>Sair da conta</span>
+          </button>
+        </div>
+      </aside>
+      <button
+        id="sidebar-backdrop"
+        class="sidebar-backdrop"
+        type="button"
+        aria-label="Fechar menu"
+        hidden
+      ></button>
+      <main id="main-content" class="main-content" tabindex="-1"></main>
+      <button
+        id="mobile-menu"
+        class="mobile-menu"
+        type="button"
+        aria-label="Abrir menu"
+        aria-controls="sidebar"
+        aria-expanded="false"
+      >
+        <span data-icon="menu" aria-hidden="true"></span>
+      </button>
     </div>
-  </section>
 
-  <div id="app-shell" class="app-shell" hidden>
-    <aside id="sidebar" class="sidebar" aria-label="Navegação principal">
-      <div class="brand">
-        <span class="brand-icon" data-icon="wallet" aria-hidden="true"></span>
-        <span>Minhas Finanças</span>
-      </div>
-      <nav class="nav-links" aria-label="Abas do seu perfil">
-        <button class="nav-button active" type="button" data-page="resumo" aria-current="page">
-          <span data-icon="home" aria-hidden="true"></span>
-          <span>Resumo</span>
-        </button>
-        <button class="nav-button" type="button" data-page="movimentacoes">
-          <span data-icon="list" aria-hidden="true"></span>
-          <span>Movimentações</span>
-        </button>
-        <button class="nav-button" type="button" data-page="categorias">
-          <span data-icon="chart" aria-hidden="true"></span>
-          <span>Categorias</span>
-        </button>
-        <button class="nav-button" type="button" data-page="recorrentes">
-          <span data-icon="calendar" aria-hidden="true"></span>
-          <span>Contas recorrentes</span>
-        </button>
-        <button class="nav-button" type="button" data-page="perfil">
-          <span data-icon="person" aria-hidden="true"></span>
-          <span>Meu perfil</span>
-        </button>
-      </nav>
-      <div class="sidebar-bottom">
-        <button id="profile-pill" class="profile-pill" type="button" data-page="perfil" aria-label="Abrir meu perfil"></button>
-        <p id="sync-status" class="sync-status" role="status">Sincronizado</p>
-        <button class="text-button" type="button" data-action="leave">
-          <span data-icon="exit" aria-hidden="true"></span>
-          <span>Sair da conta</span>
-        </button>
-      </div>
-    </aside>
-    <button id="sidebar-backdrop" class="sidebar-backdrop" type="button" aria-label="Fechar menu" hidden></button>
-    <main id="main-content" class="main-content" tabindex="-1"></main>
-    <button id="mobile-menu" class="mobile-menu" type="button" aria-label="Abrir menu" aria-controls="sidebar" aria-expanded="false">
-      <span data-icon="menu" aria-hidden="true"></span>
-    </button>
-  </div>
-
-  <dialog id="modal" class="modal" aria-labelledby="modal-title"></dialog>
-  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="false"></div>
-  <input id="import-file" class="file-input-hidden" type="file" accept=".json,application/json" aria-label="Selecionar backup do perfil" tabindex="-1" hidden>
-</body>
+    <dialog id="modal" class="modal" aria-labelledby="modal-title"></dialog>
+    <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="false"></div>
+    <input
+      id="import-file"
+      class="file-input-hidden"
+      type="file"
+      accept=".json,application/json"
+      aria-label="Selecionar backup do perfil"
+      tabindex="-1"
+      hidden
+    />
+  </body>
 </html>
