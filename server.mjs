@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createEmptyState, findOrCreateProfile, validateProfile, addTransaction } from './dist/model.mjs';
+import { createEmptyState, findOrCreateProfile, validateProfile, setDefaultSalary } from './dist/model.mjs';
 import { createProfileStore } from './storage/index.mjs';
 import { StorageUnavailableError } from './storage/errors.mjs';
 import { createAuthentication } from './storage/auth.mjs';
@@ -229,13 +229,7 @@ export function createFinanceServer({
           let profile;
           try {
             profile = findOrCreateProfile(createEmptyState(), body.name);
-            if (initialSalary?.amount > 0) {
-              addTransaction(profile, {
-                description: 'Salário', type: 'income', amount: initialSalary.amount, date: initialSalary.date,
-                categoryId: profile.categories.find(category => category.name === 'Salário' && category.type === 'income').id,
-                status: 'paid',
-              });
-            }
+            if (initialSalary) setDefaultSalary(profile, initialSalary.amount, initialSalary.date);
             profile = validateProfile(profile);
           }
           catch (error) { throw new RequestError(400, error.message); }

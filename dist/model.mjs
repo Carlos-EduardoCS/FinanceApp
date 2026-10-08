@@ -212,6 +212,48 @@ export function findOrCreateProfile(state, name) {
 }
 export function getProfile(state, profileId) { return state.profiles.find(profile => profile.id === profileId) ?? null; }
 
+function salaryAmountField(value) {
+  if (!Number.isSafeInteger(value) || value < 0 || value > MAX_AMOUNT) fail('Informe um salário válido em centavos; use zero se não houver salário.');
+  return value;
+}
+function isSalaryTransaction(profile, transaction) {
+  return transaction.type === 'income' && (transaction.description.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLocaleLowerCase('pt-BR') === 'salario'
+    || profile.categories.some(category => category.id === transaction.categoryId && canonicalName(category.name) === 'salario'));
+}
+export function getDefaultSalary(profile) {
+  if (profile.salary) return profile.salary.amount;
+  const candidates = profile.transactions.filter(transaction => !transaction.recurrenceId && isSalaryTransaction(profile, transaction));
+  candidates.sort((a, b) => b.date.localeCompare(a.date));
+  return candidates[0]?.amount ?? 0;
+}
+/** Correct one salary in the supplied month; previous months and other income stay intact. */
+export function setDefaultSalary(profile, amount, todayISO = localTodayISO()) {
+  salaryAmountField(amount);
+  const month = dateField(todayISO).slice(0, 7);
+  const candidate = structuredClone(profile);
+  let transaction = candidate.transactions.find(item => item.id === candidate.salary?.transactionId && item.date.slice(0, 7) === month);
+  if (!transaction) {
+    const matches = candidate.transactions.filter(item => item.date.slice(0, 7) === month && isSalaryTransaction(candidate, item));
+    if (matches.length > 1) fail('Há mais de um salário neste mês. Corrija o lançamento desejado em Movimentações.');
+    transaction = matches[0];
+  }
+  if (transaction?.recurrenceId) fail('Este salário vem de uma conta recorrente. Edite o valor em Contas recorrentes.');
+  if (transaction && amount > 0) updateTransaction(candidate, transaction.id, { amount });
+  else if (transaction) { deleteTransaction(candidate, transaction.id); transaction = null; }
+  else if (amount > 0) {
+    let category = candidate.categories.find(item => item.type === 'income' && canonicalName(item.name) === 'salario');
+    if (!category) category = addCategory(candidate, { name: 'Salário', type: 'income', color: '#78A78D' });
+    transaction = addTransaction(candidate, { description: 'Salário', type: 'income', amount, date: todayISO, categoryId: category.id, status: 'paid' });
+  }
+  candidate.salary = { amount, transactionId: transaction?.id ?? null };
+  // Commit only after all limits and references have passed validation.
+  const validated = validateProfile(candidate);
+  profile.categories = validated.categories;
+  profile.transactions = validated.transactions;
+  profile.salary = validated.salary;
+  return profile.salary;
+}
+
 export function addCategory(profile, payload) {
   if (profile.categories.length >= 100) fail('O limite de categorias foi atingido.');
   const category = { id: id('category'), ...categoryPayload(payload) };
@@ -245,6 +287,10 @@ export function updateTransaction(profile, transactionId, payload) {
   if (transaction.recurrenceId && next.date.slice(0, 7) !== transaction.occurrence) fail('Uma movimentação recorrente deve permanecer no mês de origem.');
   assertTransactionTotal(profile, next, transactionId);
   Object.assign(transaction, next);
+  if (profile.salary?.transactionId === transactionId) {
+    if (transaction.type === 'income') profile.salary.amount = transaction.amount;
+    else profile.salary.transactionId = null;
+  }
   return transaction;
 }
 export function deleteTransaction(profile, transactionId) {
@@ -256,7 +302,9 @@ export function deleteTransaction(profile, transactionId) {
       recurrence.skipMonths.push(transaction.occurrence);
     }
   }
-  return removeItem(profile.transactions, transactionId, 'Movimentação');
+  const removed = removeItem(profile.transactions, transactionId, 'Movimentação');
+  if (profile.salary?.transactionId === transactionId) profile.salary.transactionId = null;
+  return removed;
 }
 export function addRecurrence(profile, payload, todayISO = localTodayISO()) {
   if (profile.recurrences.length >= 300) fail('O limite de contas recorrentes foi atingido.');
@@ -329,7 +377,7 @@ export function getCategoryTotals(profile, month) {
 }
 
 export function validateProfile(input) {
-  shape(input, ['id', 'name', 'displayName', 'avatar', 'theme', 'createdAt', 'categories', 'transactions', 'recurrences'], 'Perfil');
+  shape(input, ['id', 'name', 'displayName', 'avatar', 'theme', 'createdAt', 'categories', 'transactions', 'recurrences', 'salary'], 'Perfil', ['salary']);
   if (input.theme !== 'dark' && input.theme !== 'light') fail('Tema inválido.');
   if (input.avatar !== null && (typeof input.avatar !== 'string' || input.avatar.length > 2_000_000 || !/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(input.avatar))) fail('Foto de perfil inválida ou muito grande.');
   const profile = {
@@ -373,6 +421,12 @@ export function validateProfile(input) {
   });
   uniqueIds(profile.transactions, 'Lista de movimentações');
   assertMonthlyTotals(profile.transactions);
+  if (Object.hasOwn(input, 'salary')) {
+    shape(input.salary, ['amount', 'transactionId'], 'Salário padrão');
+    const transactionId = input.salary.transactionId === null ? null : identifier(input.salary.transactionId, 'Lançamento do salário');
+    if (transactionId !== null && !profile.transactions.some(item => item.id === transactionId && item.type === 'income' && !item.recurrenceId)) fail('O salário padrão referencia um lançamento inválido.');
+    profile.salary = { amount: salaryAmountField(input.salary.amount), transactionId };
+  }
   return profile;
 }
 export function validateState(input) {
@@ -416,12 +470,14 @@ export function importProfileIntoState(state, json) {
   }
   const categoryIds = new Map(source.categories.map(category => [category.id, id('category')]));
   const recurrenceIds = new Map(source.recurrences.map(recurrence => [recurrence.id, id('recurrence')]));
+  const transactionIds = new Map(source.transactions.map(transaction => [transaction.id, id('transaction')]));
   const imported = {
     ...source, id: id('profile'), name: importedName, createdAt: now(),
     categories: source.categories.map(category => ({ ...category, id: categoryIds.get(category.id) })),
     recurrences: source.recurrences.map(recurrence => ({ ...recurrence, id: recurrenceIds.get(recurrence.id), categoryId: categoryIds.get(recurrence.categoryId) })),
-    transactions: source.transactions.map(transaction => ({ ...transaction, id: id('transaction'), categoryId: categoryIds.get(transaction.categoryId), recurrenceId: transaction.recurrenceId ? recurrenceIds.get(transaction.recurrenceId) : null })),
+    transactions: source.transactions.map(transaction => ({ ...transaction, id: transactionIds.get(transaction.id), categoryId: categoryIds.get(transaction.categoryId), recurrenceId: transaction.recurrenceId ? recurrenceIds.get(transaction.recurrenceId) : null })),
   };
+  if (source.salary) imported.salary = { ...source.salary, transactionId: source.salary.transactionId ? transactionIds.get(source.salary.transactionId) : null };
   // Validate completely before mutating the destination; a malformed backup cannot partially overwrite data.
   const clean = validateProfile(imported);
   state.profiles.push(clean);
