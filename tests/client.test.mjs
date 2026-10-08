@@ -59,11 +59,12 @@ function mockServer() {
         const userId = sessions.get(browser.cookie);
         const user = [...users.values()].find(entry => entry.user.id === userId)?.user;
         if (url === '/api/auth/get-session') {
-          const snapshot = user ? { user: clone(user), session: { id: 'private-session-id' } } : null;
+          const snapshot = user ? { user: clone(user), idleRemainingMs: 30000, session: { id: 'private-session-id' } } : null;
           if (server.sessionGate) await server.sessionGate.promise;
           return reply(200, snapshot);
         }
         if (!user || options.headers['X-Finance-Account'] !== user.id) return reply(401, { error: 'Sessão inválida ou conta alterada.' });
+        if (url === '/api/session/activity') return reply(200, { idleRemainingMs: 300000 });
         if (url === '/api/profiles' && options.method === 'POST') {
           if (records.has(userId)) return reply(200, records.get(userId));
           const profile = findOrCreateProfile(createEmptyState(), body.name);
@@ -112,6 +113,63 @@ function clientFor(server, storage = new Storage(), browser = server.browser()) 
   const client = new FinanceClient({ fetchImpl: browser.fetch, storage, today: () => '2026-10-05' });
   return Object.assign(client, { testBrowser: browser });
 }
+
+test('activity uses the account cookie without storing passwords and an expired heartbeat clears the profile', async () => {
+  const server = mockServer(), storage = new Storage();
+  const client = await accountFor(server, { storage });
+  const user = { ...client.user };
+  assert.equal((await client.recordActivity()).idleRemainingMs, 300000);
+  const request = server.calls.at(-1);
+  assert.equal(request.url, '/api/session/activity'); assert.equal(request.accountId, user.id);
+  assert.deepEqual(request.body, {}); assert.deepEqual(storage.writes, []);
+  let lockedUser;
+  client.addEventListener('session-expired', event => { lockedUser = event.detail.user; });
+  server.sessions.delete(client.testBrowser.cookie);
+  await assert.rejects(client.recordActivity(), error => error.status === 401);
+  assert.equal(client.profile, null); assert.equal(client.user, null); assert.deepEqual(lockedUser, user);
+});
+
+test('activity remains valid while initial profile setup is in progress', async () => {
+  const server = mockServer(), client = await accountFor(server);
+  client._entering = true;
+  assert.equal((await client.recordActivity()).idleRemainingMs, 300000);
+  assert.ok(client.profile);
+});
+
+test('reload deducts profile loading time from the server idle budget', async () => {
+  const server = mockServer(), owner = await accountFor(server);
+  let now = 1000;
+  const client = new FinanceClient({ storage: null, now: () => now, fetchImpl: async (url, options) => {
+    const response = await owner.testBrowser.fetch(url, options);
+    now += 2000;
+    return response;
+  } });
+  await client.restoreSession();
+  assert.equal(client.idleRemainingMs, 26000);
+});
+
+test('locking offline clears financial memory and invalidates an edit waiting before its save', async () => {
+  const server = mockServer(), client = await accountFor(server);
+  const gate = deferred();
+  const pending = client.mutate(async profile => { await gate.promise; profile.displayName = 'Never saved'; });
+  const rejected = assert.rejects(pending, /perfil selecionado mudou/i);
+  await Promise.resolve(); server.fail = true;
+  const exit = client.signOut();
+  assert.equal(client.user, null); assert.equal(client.profile, null);
+  await assert.rejects(exit, /servidor/i);
+  server.fail = false; gate.resolve(); await rejected;
+  assert.equal(server.calls.filter(call => call.method === 'PUT').length, 0);
+});
+
+test('unlock rejects an incorrect password and the registration password restores the same completed profile', async () => {
+  const server = mockServer(), client = await accountFor(server);
+  const before = structuredClone(client.profile), email = client.user.email;
+  await client.signOut();
+  await assert.rejects(client.signIn({ email, password: 'IncorrectPassword123!' }), /senha incorretos/i);
+  assert.equal(client.profile, null);
+  await client.signIn({ email, password: 'Senha-forte-2026' });
+  assert.deepEqual(client.profile, before);
+});
 async function accountFor(server, { email = 'ana@example.com', name = 'Ana', salary = null, storage = new Storage(), browser } = {}) {
   const client = clientFor(server, storage, browser);
   await client.signUp({ name, email, password: 'Senha-forte-2026' });

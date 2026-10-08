@@ -57,6 +57,24 @@
         </form>
         <p id="auth-context" class="welcome-footer">Entre com o mesmo e-mail e senha no celular ou no computador.</p>
       </div>
+      <div id="welcome-locked" hidden>
+        <span class="welcome-icon" data-icon="wallet" aria-hidden="true"></span>
+        <p class="welcome-step-label">Sua privacidade</p>
+        <h1 id="lock-title" class="setup-title" tabindex="-1">App bloqueado</h1>
+        <p class="welcome-subtitle">Após 5 minutos sem atividade, suas finanças ficam protegidas.</p>
+        <p id="lock-account" class="lock-account"></p>
+        <form id="lock-form" class="welcome-form">
+          <input id="lock-email" name="username" type="email" autocomplete="username" hidden readonly>
+          <label class="field" for="lock-password">Sua senha de acesso
+            <input id="lock-password" name="password" type="password" minlength="8" maxlength="128" autocomplete="current-password" placeholder="Senha do cadastro" required>
+          </label>
+          <p id="lock-error" class="error-message" role="alert" hidden></p>
+          <button id="lock-submit" class="primary-button" type="submit">Desbloquear <span data-icon="arrow" aria-hidden="true"></span></button>
+          <button id="lock-other" class="text-button" type="button">Usar outra conta</button>
+        </form>
+        <p class="welcome-footer">Use a mesma senha que você escolheu ao criar sua conta.</p>
+        <p class="input-help">Por segurança, edições não salvas são descartadas ao bloquear.</p>
+      </div>
       <div id="welcome-legacy" hidden>
         <p class="welcome-step-label">Seu histórico</p>
         <h1 id="legacy-title" class="setup-title" tabindex="-1">Vamos manter suas finanças</h1>

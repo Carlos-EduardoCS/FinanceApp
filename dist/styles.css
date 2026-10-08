@@ -637,3 +637,5 @@ dialog form { margin: 0; }
   .data-table th { background: #eee; color: #333; }
   .page-subtitle, .stat-label, .table-footer { color: #555; }
 }
+/* The security screen shares the welcome palette and floating inputs. */
+.lock-account{color:#d7bd7d;overflow-wrap:anywhere;margin:24px 0 0;font-size:.9rem;}

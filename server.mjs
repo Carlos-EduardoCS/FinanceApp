@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createEmptyState, findOrCreateProfile, validateProfile, setDefaultSalary } from './dist/model.mjs';
 import { createProfileStore } from './storage/index.mjs';
 import { StorageUnavailableError } from './storage/errors.mjs';
-import { createAuthentication } from './storage/auth.mjs';
+import { createAuthentication, sessionIdleRemaining } from './storage/auth.mjs';
 
 const PROJECT_DIR = dirname(fileURLToPath(import.meta.url));
 // A 12 MB backup still fits after the client wraps its profile and revision in JSON.
@@ -192,11 +192,31 @@ export function createFinanceServer({
           const allowed = ['/api/auth/sign-up/email', '/api/auth/sign-in/email',
             '/api/auth/sign-out', '/api/auth/get-session', '/api/auth/change-password', '/api/auth/ok'];
           if (!allowed.includes(url.pathname)) throw new RequestError(404, 'Endereço não encontrado.');
+          if (url.pathname === '/api/auth/get-session') {
+            methodAllowed(request, response, ['GET', 'HEAD']);
+            const session = await authentication.session(request, origin);
+            return sendJSON(request, response, 200, session ? {
+              user: { id: session.user.id, name: session.user.name, email: session.user.email },
+              idleRemainingMs: sessionIdleRemaining(session),
+            } : null);
+          }
+          if (url.pathname === '/api/auth/change-password' && !await authentication.session(request, origin)) {
+            throw new RequestError(401, 'Sua sessão terminou. Entre novamente.');
+          }
           if (!['GET', 'HEAD'].includes(request.method)) requireSameOrigin();
           if (Number(request.headers['content-length']) > 16_384) throw new RequestError(413, 'Os dados de acesso ultrapassam o tamanho permitido.');
           return await authentication.handle(request, response, origin);
         }
         if (url.search) throw new RequestError(400, 'Este endereço não aceita parâmetros na URL.');
+        if (url.pathname === '/api/session/activity') {
+          methodAllowed(request, response, ['POST']);
+          requireSameOrigin();
+          const userId = await requireAccount();
+          objectWithFields(await readJSON(request, 1024), []);
+          const session = await authentication.touchSession(request, response, origin, userId);
+          if (!session) throw new RequestError(401, 'Sua sessão terminou. Entre novamente.');
+          return sendJSON(request, response, 200, { idleRemainingMs: sessionIdleRemaining(session) });
+        }
         if (url.pathname === '/api/health') {
           methodAllowed(request, response, ['GET', 'HEAD']);
           await store.health();

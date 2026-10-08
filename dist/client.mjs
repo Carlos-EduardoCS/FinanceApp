@@ -1,4 +1,5 @@
 import { normalizeName, syncRecurrences, validateProfile } from './model.mjs';
+import { IDLE_TIMEOUT_MS } from './idle.mjs';
 
 const LEGACY_STORAGE_KEY = 'minhasfinancas.sessions.v1';
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
@@ -86,9 +87,11 @@ export class FinanceClient extends EventTarget {
     this.profile = null;
     this.revision = null;
     this.status = 'idle';
+    this.idleRemainingMs = null;
     this._fetch = options.fetchImpl ?? globalThis.fetch?.bind(globalThis);
     this._apiBase = (options.apiBase ?? '/api').replace(/\/$/, '');
     this._today = options.today ?? localToday;
+    this._now = options.now ?? Date.now;
     this.maxBodyBytes = options.maxBodyBytes ?? 12_500_000;
     this._storage = null;
     try { this._storage = Object.hasOwn(options, 'storage') ? options.storage : globalThis.localStorage; }
@@ -109,6 +112,7 @@ export class FinanceClient extends EventTarget {
     this.user = null;
     this.profile = null;
     this.revision = null;
+    this.idleRemainingMs = null;
     this._emitChange();
   }
   _assertSession(epoch, userId = null) {
@@ -116,11 +120,12 @@ export class FinanceClient extends EventTarget {
   }
   _expireSession(error, epoch, userId) {
     if (error instanceof ApiError && error.status === 401 && epoch === this._epoch && userId === this.user?.id) {
+      const user = this.user;
       this._epoch += 1;
       this._entering = false;
       this._clearActive();
       this._setStatus('error');
-      this.dispatchEvent(eventWithDetail('session-expired', 'Sua sessão expirou. Entre novamente para continuar.'));
+      this.dispatchEvent(eventWithDetail('session-expired', { user }));
       return true;
     }
     return false;
@@ -145,7 +150,7 @@ export class FinanceClient extends EventTarget {
 
   async _request(route, { method = 'GET', body = undefined, accountId = this.user?.id } = {}) {
     const headers = { Accept: 'application/json' };
-    if (['/profile', '/profiles', '/profile/claim'].includes(route) && accountId !== undefined && accountId !== null) {
+    if (['/profile', '/profiles', '/profile/claim', '/session/activity'].includes(route) && accountId !== undefined && accountId !== null) {
       if (typeof accountId !== 'string' || !/^[^\u0000-\u001f\u007f]{1,256}$/.test(accountId)) throw new ApiError('Não foi possível confirmar sua conta. Entre novamente.', { status: 401 });
       // This is a session precondition, never an authentication credential.
       headers['X-Finance-Account'] = accountId;
@@ -234,29 +239,39 @@ export class FinanceClient extends EventTarget {
   async signUp(input) {
     const body = accountInput(input, true);
     return this._sessionTask(async epoch => {
+      const requestedAt = this._now();
       const result = await this._request('/auth/sign-up/email', { method: 'POST', body });
       this._assertSession(epoch);
       const user = readUser(result?.user ? result : await this._request('/auth/get-session'));
-      return this._loadAccount(user, epoch);
+      const account = await this._loadAccount(user, epoch);
+      this.idleRemainingMs = Math.max(0, IDLE_TIMEOUT_MS - (this._now() - requestedAt));
+      return account;
     });
   }
   async signIn(input) {
     const body = accountInput(input);
     return this._sessionTask(async epoch => {
+      const requestedAt = this._now();
       const result = await this._request('/auth/sign-in/email', { method: 'POST', body });
       this._assertSession(epoch);
       const user = readUser(result?.user ? result : await this._request('/auth/get-session'));
-      return this._loadAccount(user, epoch);
+      const account = await this._loadAccount(user, epoch);
+      this.idleRemainingMs = Math.max(0, IDLE_TIMEOUT_MS - (this._now() - requestedAt));
+      return account;
     });
   }
   restoreSession() {
     return this._sessionTask(async epoch => {
+      const requestedAt = this._now();
       let result;
       try { result = await this._request('/auth/get-session'); }
       catch (error) { if (error instanceof ApiError && error.status === 401) result = null; else throw error; }
       this._assertSession(epoch);
       if (result === null) { this._setStatus('idle'); return null; }
-      return this._loadAccount(readUser(result), epoch);
+      const account = await this._loadAccount(readUser(result), epoch);
+      this.idleRemainingMs = Number.isFinite(result.idleRemainingMs)
+        ? Math.max(0, result.idleRemainingMs - (this._now() - requestedAt)) : null;
+      return account;
     });
   }
   signOut() {
@@ -264,6 +279,19 @@ export class FinanceClient extends EventTarget {
       await this._request('/auth/sign-out', { method: 'POST', body: {} });
       if (epoch === this._epoch) this._setStatus('idle');
     }, { alwaysRun: true });
+  }
+
+  async recordActivity() {
+    if (!this.user) throw new ApiError('Entre novamente para continuar.', { status: 401 });
+    const epoch = this._epoch, userId = this.user.id;
+    try {
+      const result = await this._request('/session/activity', { method: 'POST', body: {} });
+      this._assertSession(epoch, userId);
+      return result;
+    } catch (error) {
+      this._expireSession(error, epoch, userId);
+      throw error;
+    }
   }
 
   async completeSetup(name, initialSalary = null) {

@@ -2,6 +2,15 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { StorageUnavailableError, storageOperation } from './errors.mjs';
+import { IDLE_TIMEOUT_MS } from '../dist/idle.mjs';
+
+export function sessionIdleRemaining(session, now = Date.now()) {
+  if (!session?.session) return 0;
+  const updatedAt = new Date(session.session.updatedAt).getTime();
+  const expiresAt = new Date(session.session.expiresAt).getTime();
+  if (!Number.isFinite(updatedAt) || !Number.isFinite(expiresAt)) return 0;
+  return Math.max(0, Math.min(IDLE_TIMEOUT_MS, updatedAt + IDLE_TIMEOUT_MS - now, expiresAt - now));
+}
 
 /** Better Auth owns password hashing, sessions, cookies and authentication rate limits. */
 export function createAuthentication({ dataDir, databaseURL = '', cloud = false,
@@ -54,8 +63,8 @@ export function createAuthentication({ dataDir, databaseURL = '', cloud = false,
         emailAndPassword: { enabled: true, requireEmailVerification: false,
           autoSignIn: true, minPasswordLength: 8, maxPasswordLength: 128 },
         user: { modelName: 'finance_auth_user' },
-        session: { modelName: 'finance_auth_session', expiresIn: 60 * 60 * 24 * 7,
-          updateAge: 60 * 60 * 24, cookieCache: { enabled: false } },
+        session: { modelName: 'finance_auth_session', expiresIn: IDLE_TIMEOUT_MS / 1000,
+          updateAge: 0, cookieCache: { enabled: false } },
         account: { modelName: 'finance_auth_account' },
         verification: { modelName: 'finance_auth_verification' },
         rateLimit: { enabled: rateLimit, storage: 'database', modelName: 'finance_auth_rate_limit',
@@ -85,7 +94,23 @@ export function createAuthentication({ dataDir, databaseURL = '', cloud = false,
     },
     async session(request, origin) {
       const { auth, fromNodeHeaders } = await initialize(origin);
-      return storageOperation(() => auth.api.getSession({ headers: fromNodeHeaders(request.headers) }));
+      const session = await storageOperation(() => auth.api.getSession({ headers: fromNodeHeaders(request.headers),
+        query: { disableRefresh: true, disableCookieCache: true } }));
+      return sessionIdleRemaining(session) > 0 ? session : null;
+    },
+    async touchSession(request, response, origin, accountId) {
+      // Old seven-day sessions must also pass the idle deadline before any refresh.
+      const current = await this.session(request, origin);
+      if (!current || current.user.id !== accountId) return null;
+      const { auth, fromNodeHeaders } = await initialize(origin);
+      const result = await storageOperation(() => auth.api.getSession({
+        headers: fromNodeHeaders(request.headers), returnHeaders: true,
+        query: { disableCookieCache: true },
+      }));
+      if (!result.response || result.response.user.id !== accountId) return null;
+      const cookies = result.headers.getSetCookie();
+      if (cookies.length) response.setHeader('Set-Cookie', cookies);
+      return result.response;
     },
     async migrate(origin) {
       const { auth } = await initialize(origin);

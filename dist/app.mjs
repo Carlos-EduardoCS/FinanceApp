@@ -3,6 +3,7 @@ import {FinanceClient,parseAccessToken} from './client.mjs';
 import {icon,hydrateIcons} from './icons.mjs';
 import {createTransitionController,waitForSummaryLoader} from './motion.mjs';
 import {enhanceFields} from './fields.mjs';
+import {IdleLockController,IDLE_TIMEOUT_MS} from './idle.mjs';
 
 const $=id=>document.getElementById(id);
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -20,11 +21,15 @@ let modalOperation=null,pendingAvatar=null,profileDirty=false,lastAutoDate=today
 let authMode='signin',welcomeStep='intro',legacyProfiles=[],initializing=true,authEpoch=0;
 const main=$('main-content'),modal=$('modal');
 const pageMotion=createTransitionController(),welcomeMotion=createTransitionController();
+let lockAccount=null,activityChannel=null;
+const idleLock=new IdleLockController({touch:()=>client.recordActivity(),onLock:()=>lockApp(),broadcast:message=>activityChannel?.postMessage(message)});
+try{activityChannel=new BroadcastChannel('finance-session-activity');activityChannel.onmessage=event=>idleLock.receive(event.data);}catch{/* Per-tab locking remains available without BroadcastChannel. */}
 let pendingPage=null,pageRequest=0;
 hydrateIcons();
 enhanceFields();
 
 function toast(message,type='success'){
+ if(lockAccount)return;
  const div=document.createElement('div');div.className=`toast ${type}`;div.setAttribute('role',type==='error'?'alert':'status');div.textContent=message;$('toast-container').append(div);setTimeout(()=>div.remove(),6000);
 }
 function greeting(){const h=new Date().getHours();return `${h>=5&&h<12?'Bom dia':h>=12&&h<18?'Boa tarde':'Boa noite'}, ${client.profile.displayName}!`;}
@@ -68,7 +73,7 @@ function closeSidebar(){const wasOpen=$('sidebar').classList.contains('open');$(
 function syncStatus(status){const labels={idle:'Pronto para começar',saving:'Salvando…',saved:'Sincronizado',error:'Sem sincronização'};const node=$('sync-status');node.className=`sync-status ${status}`;node.textContent=labels[status]||labels.idle;}
 client.addEventListener('change',()=>updateShell());client.addEventListener('status',e=>syncStatus(e.detail));
 
-function showModal(title,body,footer=''){modal.innerHTML=`<div class="modal-header"><h2 id="modal-title">${esc(title)}</h2><button type="button" class="icon-button modal-close" data-close-modal aria-label="Fechar janela">${icon('close')}</button></div><div class="modal-body">${body}</div>${footer?`<div class="modal-footer">${footer}</div>`:''}`;enhanceFields(modal);modal.showModal();modal.querySelector('input:not([type=hidden]),select')?.focus();}
+function showModal(title,body,footer=''){if(!client.profile||lockAccount)return;modal.innerHTML=`<div class="modal-header"><h2 id="modal-title">${esc(title)}</h2><button type="button" class="icon-button modal-close" data-close-modal aria-label="Fechar janela">${icon('close')}</button></div><div class="modal-body">${body}</div>${footer?`<div class="modal-footer">${footer}</div>`:''}`;enhanceFields(modal);modal.showModal();modal.querySelector('input:not([type=hidden]),select')?.focus();}
 function formFooter(label='Salvar'){return `<p id="modal-error" class="error-message full-width" role="alert" hidden></p><div class="form-actions full-width"><button type="button" class="secondary-button" data-close-modal>Cancelar</button><button class="primary-button" type="submit">${icon('check')} ${label}</button></div>`;}
 const incomePresets={salary:{name:'Salário',color:'#78A78D'},other:{name:'Outras entradas',color:'#8595AA'}};
 function incomeCategory(key){const preset=incomePresets[key];return client.profile.categories.find(c=>c.type==='income'&&fold(c.name)===fold(preset.name))?.id||'new-income:'+key;}
@@ -90,12 +95,22 @@ modal.addEventListener('submit',async event=>{event.preventDefault();const form=
 function download(text,name,type){const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);}
 function exportBackup(){download(M.exportProfile(client.profile),`financas-${client.profile.displayName.replace(/[^a-zA-Z0-9_-]/g,'-')}-${today()}.json`,'application/json');}
 function exportCsv(){const rows=[['Descrição','Tipo','Categoria','Data','Valor (R$)','Status'],...sortedTransactions().map(tx=>[tx.description,tx.type==='income'?'Receita':'Despesa',categoryName(tx.categoryId),tx.date,(tx.amount/100).toFixed(2).replace('.',','),tx.status==='pending'?'Pendente':tx.type==='income'?'Recebido':'Pago'])];const escapeCsv=value=>{let s=String(value);if(/^[=+@\-\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};download('\uFEFF'+rows.map(row=>row.map(escapeCsv).join(';')).join('\r\n'),`movimentacoes-${view.month}.csv`,'text/csv;charset=utf-8');}
-async function chooseAvatar(file){if(!file)return;if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>8*1024*1024)throw new Error('Escolha uma imagem PNG, JPG ou WebP de até 8 MB.');const bitmap=await createImageBitmap(file);const canvas=document.createElement('canvas');const ratio=Math.min(1,384/Math.max(bitmap.width,bitmap.height));canvas.width=Math.max(1,Math.round(bitmap.width*ratio));canvas.height=Math.max(1,Math.round(bitmap.height*ratio));canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();pendingAvatar=canvas.toDataURL('image/webp',.85);profileDirty=true;$('profile-avatar-preview').innerHTML=avatar({...client.profile,avatar:pendingAvatar},'preview-avatar');}
+async function chooseAvatar(file){if(!file||!client.profile)return;const epoch=authEpoch,accountId=client.user?.id;if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>8*1024*1024)throw new Error('Escolha uma imagem PNG, JPG ou WebP de até 8 MB.');const bitmap=await createImageBitmap(file);if(epoch!==authEpoch||accountId!==client.user?.id||!client.profile||lockAccount){bitmap.close();return;}const canvas=document.createElement('canvas');const ratio=Math.min(1,384/Math.max(bitmap.width,bitmap.height));canvas.width=Math.max(1,Math.round(bitmap.width*ratio));canvas.height=Math.max(1,Math.round(bitmap.height*ratio));canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();pendingAvatar=canvas.toDataURL('image/webp',.85);profileDirty=true;$('profile-avatar-preview').innerHTML=avatar({...client.profile,avatar:pendingAvatar},'preview-avatar');}
 function showSignedOut(){
+ idleLock.stop();$('lock-form').reset();$('lock-error').hidden=true;$('lock-account').textContent='';$('toast-container').replaceChildren();$('import-file').value='';
  authEpoch++;pageRequest++;pageMotion.cancel();pendingPage=null;welcomeMotion.cancel();resetProfileView();modal.close();modal.replaceChildren();modalOperation=null;closeSidebar();main.replaceChildren();$('profile-pill').replaceChildren();$('legacy-profiles').replaceChildren();document.body.dataset.theme='dark';$('app-shell').hidden=true;$('welcome-transition').hidden=true;$('welcome-screen').hidden=false;
  $('auth-form').reset();$('welcome-form').reset();$('welcome-error').hidden=true;$('auth-error').hidden=true;$('legacy-error').hidden=true;setAuthMode('signin');showWelcomeStep('auth',false);
 }
-async function leaveProfile(){const pending=client.signOut();showSignedOut();await pending;}
+async function leaveProfile(){lockAccount=null;const pending=client.signOut();showSignedOut();await pending;}
+function lockApp(user=client.user){
+ if(lockAccount||!user)return;
+ lockAccount={id:user.id,email:user.email};
+ // signOut clears the client and invalidates queued changes synchronously, even offline.
+ const pending=client.signOut();showSignedOut();
+ $('lock-account').textContent=lockAccount.email;$('lock-email').value=lockAccount.email;
+ showWelcomeStep('locked',false);$('lock-password').focus({preventScroll:true});
+ pending.catch(()=>{});
+}
 async function doAction(button){const {action,id,value}=button.dataset;switch(action){
 case'new-salary':transactionModal(null,{type:'income',description:'Salário',incomeCategory:'salary',title:'Adicionar salário'});break;
 case'new-income':transactionModal(null,{type:'income',incomeCategory:'other',title:'Adicionar outra entrada'});break;
@@ -122,10 +137,11 @@ main.addEventListener('input',event=>{if(['movement-search','category-search','r
 main.addEventListener('change',event=>{if(event.target.id==='month-select'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(event.target.value)){view.month=event.target.value;view.pagination=1;renderRoute();}else if(fields[event.target.id]){view[fields[event.target.id]]=event.target.value;view.pagination=1;renderRoute();}if(event.target.id==='profile-theme'){document.body.dataset.theme=event.target.value;profileDirty=true;}if(event.target.id==='avatar-file')chooseAvatar(event.target.files[0]).catch(error=>toast(error.message,'error'));});
 main.addEventListener('submit',async event=>{if(event.target.id!=='profile-form')return;event.preventDefault();const form=event.target,data=Object.fromEntries(new FormData(form));try{await busyForm(form,async()=>{const photo=pendingAvatar,salary=parseMoney(data.salary,true),salaryChanged=salary!==Number(form.dataset.salary);await client.mutate(p=>{if(salaryChanged)M.setDefaultSalary(p,salary,today());p.name=M.normalizeName(data.name);p.displayName=M.normalizeName(data.displayName);p.theme=data.theme;p.avatar=photo;});profileDirty=false;updateShell(true);toast('Perfil atualizado.');},'profile-error');}catch{}});
 $('import-file').addEventListener('change',async event=>{
- const file=event.target.files[0];event.target.value='';if(!file||!client.profile)return;
+ const file=event.target.files[0];event.target.value='';if(!file||!client.profile)return;const epoch=authEpoch,accountId=client.user?.id;
  try{
   if(file.size>12*1024*1024)throw new Error('O backup deve ter até 12 MB.');
-  const imported=M.importProfileIntoState({profiles:[]},await file.text());
+  const content=await file.text();if(epoch!==authEpoch||accountId!==client.user?.id||!client.profile||lockAccount)return;
+  const imported=M.importProfileIntoState({profiles:[]},content);
   const replacement={...client.profile,categories:imported.categories,transactions:imported.transactions,recurrences:imported.recurrences};if(imported.salary)replacement.salary=structuredClone(imported.salary);else delete replacement.salary;client.validateProfileSize(replacement);
   confirmModal('Restaurar suas finanças?',`As movimentações, categorias e contas recorrentes atuais serão substituídas pelo backup, com ${imported.transactions.length} movimentações. Seu nome e seu acesso à conta serão mantidos. Exporte um backup atual antes de continuar, se quiser guardá-lo.`,async()=>{
    await client.mutate(p=>{p.categories=structuredClone(imported.categories);p.transactions=structuredClone(imported.transactions);p.recurrences=structuredClone(imported.recurrences);if(imported.salary)p.salary=structuredClone(imported.salary);else delete p.salary;});resetProfileView();view.page='resumo';updateShell(true);
@@ -138,7 +154,7 @@ document.addEventListener('keydown',event=>{if(!$('sidebar').classList.contains(
 matchMedia('(max-width: 760px)').addEventListener('change',event=>{if(!event.matches)closeSidebar();});
 function showWelcomeError(message,id='welcome-error'){const node=$(id);node.textContent=message;node.hidden=false;}
 function showWelcomeStep(step,animate=true){
- const screens={intro:'welcome-intro',auth:'welcome-auth',details:'welcome-details',legacy:'welcome-legacy'},titles={intro:'welcome-title',auth:'auth-title',details:'details-title',legacy:'legacy-title'};
+ const screens={intro:'welcome-intro',auth:'welcome-auth',details:'welcome-details',legacy:'welcome-legacy',locked:'welcome-locked'},titles={intro:'welcome-title',auth:'auth-title',details:'details-title',legacy:'legacy-title',locked:'lock-title'};
  const target=$(screens[step]),outgoing=$(screens[welcomeStep]);
  const commit=()=>{welcomeStep=step;for(const [key,id] of Object.entries(screens))$(id).hidden=key!==step;$('welcome-screen').setAttribute('aria-labelledby',titles[step]);document.querySelector('.welcome-card').setAttribute('aria-labelledby',titles[step]);$('welcome-error').hidden=true;};
  const focus=()=>{(step==='intro'?$('welcome-start'):$(titles[step])).focus({preventScroll:true});};
@@ -182,6 +198,7 @@ async function openSummaryWithLoader(){
 }
 async function continueAccount(){
  if(!client.user){await showWelcomeStep('auth');return;}
+ lockAccount=null;idleLock.start(client.user.id,client.idleRemainingMs??IDLE_TIMEOUT_MS);if(!idleLock.check())return;
  if(client.profile){await openSummary();return;}
  if(legacyProfiles.length){renderLegacyProfiles();await showWelcomeStep('legacy');return;}
  await prepareSetup();
@@ -226,7 +243,27 @@ $('welcome-form').addEventListener('submit',async event=>{
  }catch(error){showWelcomeError(error.message||'Não foi possível salvar suas informações.');}
  finally{controls.forEach(control=>control.disabled=false);$('welcome-form').removeAttribute('aria-busy');}
 });
-client.addEventListener('session-expired',()=>{showSignedOut();showWelcomeError('Sua sessão terminou. Entre novamente para continuar.','auth-error');});
+client.addEventListener('session-expired',event=>{if(event.detail?.user)lockApp(event.detail.user);else{showSignedOut();showWelcomeError('Sua sessão terminou. Entre novamente para continuar.','auth-error');}});
+$('lock-form').addEventListener('submit',async event=>{
+ event.preventDefault();if(!lockAccount)return;
+ const account=lockAccount,password=$('lock-password').value,controls=[...$('lock-form').querySelectorAll('button,input')];
+ $('lock-password').value='';$('lock-error').hidden=true;controls.forEach(control=>control.disabled=true);$('lock-form').setAttribute('aria-busy','true');
+ try{
+  await client.signIn({email:account.email,password});
+  if(lockAccount!==account||client.user?.id!==account.id){await client.signOut();return;}
+  await continueAccount();
+ }catch(error){if(lockAccount===account)showWelcomeError(error.message||'Não foi possível desbloquear. Tente novamente.','lock-error');}
+ finally{controls.forEach(control=>control.disabled=false);$('lock-form').removeAttribute('aria-busy');if(lockAccount)$('lock-password').focus();}
+});
+$('lock-other').addEventListener('click',()=>{lockAccount=null;showSignedOut();$('auth-email').focus();});
+// Capture before form/navigation handlers: an interaction after the deadline cannot save a draft.
+for(const type of ['pointerdown','pointermove','keydown','input','wheel','click','submit'])document.addEventListener(type,event=>{
+ if(!event.isTrusted||!idleLock.accountId||document.hidden)return;
+ if(!idleLock.activity()){event.preventDefault();event.stopImmediatePropagation();}
+},{capture:true,passive:false});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)idleLock.check();});
+window.addEventListener('pageshow',()=>idleLock.check());
+window.addEventListener('focus',()=>idleLock.check());
 async function initialize(){
  $('welcome-screen').setAttribute('aria-busy','true');
  try{

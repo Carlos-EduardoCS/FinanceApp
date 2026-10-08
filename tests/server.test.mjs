@@ -88,6 +88,83 @@ async function insertLegacy(dataDir, name = 'Perfil antigo') {
   return { profile, token, hash };
 }
 
+function ageSessions(dataDir, userId, ageMs, oldSevenDayExpiry = false) {
+  const database = new DatabaseSync(join(dataDir, 'financas.sqlite'));
+  try {
+    database.prepare('UPDATE finance_auth_session SET updatedAt = ? WHERE userId = ?').run(Date.now() - ageMs, userId);
+    if (oldSevenDayExpiry) database.prepare('UPDATE finance_auth_session SET expiresAt = ? WHERE userId = ?').run(Date.now() + 7 * 86400000, userId);
+    return database.prepare('SELECT updatedAt, expiresAt FROM finance_auth_session WHERE userId = ?').get(userId);
+  } finally { database.close(); }
+}
+
+test('idle expiration blocks reads, writes, reload and heartbeat; original password restores the existing salary', async t => {
+  const { url, dataDir } = await fixture(t);
+  const created = await createProfile(url, 'Ana', { amount: 300000, date: '2026-10-08' });
+  ageSessions(dataDir, created.account.user.id, 300001, true);
+  assert.equal((await getProfile(url, created.cookie)).status, 401);
+  assert.equal((await putProfile(url, created.cookie, created.profile, created.revision)).status, 401);
+  const reload = await fetch(`${url}/api/auth/get-session?disableRefresh=false`, { headers: authorized(created.cookie) });
+  assert.equal(await reload.json(), null);
+  const heartbeat = await fetch(`${url}/api/session/activity`, { method: 'POST', headers: writeHeaders(url, created.cookie), body: '{}' });
+  assert.equal(heartbeat.status, 401);
+  const change = await authRequest(url, 'change-password', { currentPassword: PASSWORD, newPassword: 'AnotherPassword123!' }, created.cookie);
+  assert.equal(change.status, 401);
+  assert.equal((await signIn(url, created.account.email, 'IncorrectPassword123!')).response.status, 401);
+  const unlocked = await signIn(url, created.account.email);
+  assert.equal(unlocked.response.status, 200);
+  const restored = await (await getProfile(url, unlocked.cookie)).json();
+  assert.deepEqual(restored.profile, created.profile);
+  assert.equal(restored.revision, created.revision);
+});
+
+test('background polling and session restore never refresh; remaining budget survives reload', async t => {
+  const { url, dataDir } = await fixture(t);
+  const created = await createProfile(url);
+  const aged = ageSessions(dataDir, created.account.user.id, 280000);
+  for (let n = 0; n < 3; n++) assert.equal((await getProfile(url, created.cookie)).status, 200);
+  const response = await fetch(`${url}/api/auth/get-session`, { headers: authorized(created.cookie) });
+  const session = await response.json();
+  assert.equal(session.user.id, created.account.user.id);
+  assert.ok(session.idleRemainingMs > 15000 && session.idleRemainingMs <= 20000);
+  assert.equal('session' in session, false); assert.equal('token' in session, false);
+  assert.equal(response.headers.getSetCookie().length, 0);
+  const database = new DatabaseSync(join(dataDir, 'financas.sqlite'));
+  try { assert.equal(database.prepare('SELECT updatedAt FROM finance_auth_session WHERE userId = ?').get(created.account.user.id).updatedAt, aged.updatedAt); }
+  finally { database.close(); }
+});
+
+test('activity renews the cookie only for a live session with correct account, origin and empty JSON body', async t => {
+  const { url, dataDir } = await fixture(t);
+  const account = await signUp(url);
+  ageSessions(dataDir, account.user.id, 120000);
+  const activity = (headers = {}, body = '{}', method = 'POST') => fetch(`${url}/api/session/activity`, { method, headers: writeHeaders(url, account.cookie, headers), ...(method === 'GET' ? {} : { body }) });
+  assert.equal((await activity({ Origin: 'https://foreign.example' })).status, 403);
+  assert.equal((await activity({ 'X-Finance-Account': 'another-account' })).status, 401);
+  assert.equal((await activity({}, '{"value":1}')).status, 400);
+  assert.equal((await activity({}, '{}', 'GET')).status, 405);
+  const response = await activity();
+  assert.equal(response.status, 200, await response.clone().text());
+  const result = await response.json();
+  assert.ok(result.idleRemainingMs > 295000 && result.idleRemainingMs <= 300000);
+  const cookie = response.headers.getSetCookie().find(value => value.startsWith('finance.session_token='));
+  assert.match(cookie, /HttpOnly/i); assert.match(cookie, /Max-Age=300/i);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  const database = new DatabaseSync(join(dataDir, 'financas.sqlite'));
+  try {
+    const row = database.prepare('SELECT updatedAt, expiresAt FROM finance_auth_session WHERE userId = ?').get(account.user.id);
+    assert.ok(new Date(row.updatedAt).getTime() > Date.now() - 5000);
+    assert.ok(new Date(row.expiresAt).getTime() <= Date.now() + 300000);
+  } finally { database.close(); }
+});
+
+test('repeated incorrect unlock passwords are rate limited by the existing authentication service', async t => {
+  const { url } = await fixture(t);
+  const account = await signUp(url);
+  const statuses = [];
+  for (let n = 0; n < 6; n++) statuses.push((await signIn(url, account.email, 'Incorrect-password-123')).response.status);
+  assert.ok(statuses.includes(401)); assert.equal(statuses.at(-1), 429);
+});
+
 test('email/password registration starts a private session without verification and asks for profile only once', async t => {
   const { url, dataDir } = await fixture(t);
   const account = await signUp(url, 'Ana');
