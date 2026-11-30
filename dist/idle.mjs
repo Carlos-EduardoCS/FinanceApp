@@ -7,8 +7,8 @@ export class IdleLockController {
     touch,
     onLock,
     now = Date.now,
-    setTimer = setTimeout,
-    clearTimer = clearTimeout,
+    setTimer = (callback, delay) => globalThis.setTimeout(callback, delay),
+    clearTimer = timer => globalThis.clearTimeout(timer),
     broadcast = () => {},
   }) {
     Object.assign(this, { touch, onLock, now, setTimer, clearTimer, broadcast });

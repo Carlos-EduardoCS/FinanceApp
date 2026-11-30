@@ -4,7 +4,7 @@ import {
   createEmptyState, validateState, validateProfile, normalizeName, findOrCreateProfile, getProfile,
   addCategory, updateCategory, deleteCategory, addTransaction, updateTransaction, deleteTransaction,
   addRecurrence, updateRecurrence, toggleRecurrence, deleteRecurrence, syncRecurrences,
-  getMonthSummary, getCategoryTotals, exportProfile, importProfileIntoState,
+  getMonthSummary, getDailyCashFlow, getCategoryTotals, exportProfile, importProfileIntoState,
 } from '../dist/model.mjs';
 
 function setup(name = 'Ana Silva') {
@@ -21,6 +21,28 @@ function recurring(profile, overrides = {}) {
   return { description: 'Internet', type: 'expense', amount: 9990, categoryId: category(profile).id, day: 31, startMonth: '2026-01', active: true, ...overrides };
 }
 function clone(value) { return structuredClone(value); }
+
+test('daily cash flow preserves dates, cents and negative balances and excludes pending and other months', () => {
+  const { profile } = setup();
+  addTransaction(profile, movement(profile, { amount: 501, date: '2026-11-01' }));
+  addTransaction(profile, movement(profile, { type: 'income', amount: 10000, date: '2026-11-03' }));
+  addTransaction(profile, movement(profile, { amount: 1999, date: '2026-11-03' }));
+  addTransaction(profile, movement(profile, { amount: 800, status: 'pending', date: '2026-11-04' }));
+  addTransaction(profile, movement(profile, { amount: 2000, date: '2026-10-31' }));
+  const before = clone(profile);
+  const days = getDailyCashFlow(profile, '2026-11');
+  assert.equal(days.length, 30);
+  assert.deepEqual(days[0], { date: '2026-11-01', income: 0, expense: 501, balance: -501 });
+  assert.equal(days[1].balance, -501);
+  assert.deepEqual(days[2], { date: '2026-11-03', income: 10000, expense: 1999, balance: 7500 });
+  assert.equal(days[3].expense, 0);
+  assert.equal(days.at(-1).balance, getMonthSummary(profile, '2026-11').balance);
+  assert.deepEqual(profile, before);
+  assert.equal(getDailyCashFlow(profile, '2028-02').length, 29);
+  assert.equal(getDailyCashFlow(profile, '1900-02').length, 28);
+  assert.ok(getDailyCashFlow(profile, '2026-12').every(day => day.balance === 0));
+  assert.throws(() => getDailyCashFlow(profile, '2026-13'));
+});
 
 test('perfis começam vazios e mantêm dados pessoais separados', () => {
   const { state, profile } = setup('  Ána   Silva  ');

@@ -11,8 +11,14 @@ const esc = (value) =>
     /[&<>"']/g,
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
   );
+let valuesHidden = false;
+try {
+  valuesHidden = globalThis.localStorage?.getItem("aurora.hide-values") === "true";
+} catch {
+  /* Hiding values still works when browser preferences cannot be saved. */
+}
 const money = (cents) =>
-  new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(cents / 100);
+  valuesHidden ? "R$ ••••" : new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(cents / 100);
 const today = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -36,6 +42,7 @@ const routeNames = {
   movimentacoes: "Movimentações",
   categorias: "Categorias",
   recorrentes: "Contas recorrentes",
+  metas: "Metas",
   perfil: "Meu perfil",
 };
 
@@ -54,7 +61,9 @@ const view = {
 };
 
 if (!routeNames[view.page]) view.page = "resumo";
+let lastChartView = "";
 function resetProfileView() {
+  lastChartView = "";
   Object.assign(view, {
     month: today().slice(0, 7),
     search: "",
@@ -77,7 +86,7 @@ let modalOperation = null,
   profileDirty = false,
   lastAutoDate = today();
 let authMode = "signin",
-  welcomeStep = "intro",
+  welcomeStep = "auth",
   legacyProfiles = [],
   initializing = true,
   authEpoch = 0;
@@ -104,6 +113,31 @@ let pendingPage = null,
   pageRequest = 0;
 hydrateIcons();
 enhanceFields();
+applyValueVisibility();
+
+function applyValueVisibility() {
+  document.body.classList.toggle("values-hidden", valuesHidden);
+  for (const button of document.querySelectorAll('[data-action="toggle-values"]')) {
+    const label = valuesHidden ? "Mostrar valores" : "Ocultar valores";
+    button.innerHTML = icon(valuesHidden ? "eye-off" : "eye");
+    button.setAttribute("aria-label", label);
+    button.setAttribute("aria-pressed", String(valuesHidden));
+    button.title = label;
+  }
+  // Keep unsaved form values intact while concealing their displayed characters.
+  for (const input of document.querySelectorAll('#profile-salary, input[name="amount"], input[name="targetAmount"]'))
+    input.type = valuesHidden ? "password" : "text";
+}
+function toggleValueVisibility() {
+  valuesHidden = !valuesHidden;
+  try { globalThis.localStorage?.setItem("aurora.hide-values", String(valuesHidden)); } catch {}
+  // Rebuilding the profile page would discard an unsaved name, salary or photo.
+  if (view.page === "perfil") applyValueVisibility();
+  else renderRoute();
+}
+function hiddenChart() {
+  return `<div class="values-placeholder">${icon("eye-off")}<span>Valores ocultos</span></div>`;
+}
 
 function toast(message, type = "success") {
   if (lockAccount) return;
@@ -153,8 +187,30 @@ function monthPicker() {
   return `<label class="month-picker">${icon("calendar")}<span class="sr-only">Mês selecionado</span><input id="month-select" type="month" min="1900-01" max="9999-12" value="${esc(view.month)}" aria-label="Mês selecionado"></label>`;
 }
 function header(title, subtitle, action, label) {
-  return `<header class="page-header"><div><h1 class="page-title" id="page-title" tabindex="-1">${esc(title)}</h1><p class="page-subtitle">${esc(subtitle)}</p></div><div class="header-actions">${view.page !== "perfil" ? monthPicker() : ""}${action ? `<button class="${view.page === "perfil" ? "secondary-button" : "primary-button"}" data-action="${action}">${icon(view.page === "perfil" ? "download" : "plus")}${esc(label)}</button>` : ""}</div></header>`;
+  return `<header class="page-header finance-page-header"><div class="finance-page-copy"><p class="finance-section-label">Aurora <span>/</span> ${esc(routeNames[view.page])}</p><div class="page-heading-line"><h1 class="page-title" id="page-title" tabindex="-1">${esc(title)}</h1><button id="values-toggle" class="icon-button values-toggle" type="button" data-action="toggle-values" aria-label="${valuesHidden ? "Mostrar valores" : "Ocultar valores"}" aria-pressed="${valuesHidden}">${icon(valuesHidden ? "eye-off" : "eye")}</button></div><p class="page-subtitle">${esc(subtitle)}</p></div><div class="header-actions">${!["perfil", "metas"].includes(view.page) ? monthPicker() : ""}${action ? `<button class="${view.page === "perfil" ? "secondary-button" : "primary-button"}" data-action="${action}">${icon(view.page === "perfil" ? "download" : "plus")}${esc(label)}</button>` : ""}</div></header>`;
 }
+
+function goalsPage() {
+  const goals = client.profile.goals ?? [];
+  const summaries = goals.map((goal) => M.getGoalSummary(goal, today()));
+  const saved = summaries.reduce((sum, value) => sum + value.saved, 0);
+  const completed = summaries.filter((value) => value.completed).length;
+  return header("Metas", "Seu próximo objetivo começa com um passo de cada vez.", "new-goal", "Nova meta") +
+    stats([
+      { label: "Valor guardado nas metas", value: saved, color: "gold", icon: "wallet", note: "Aportes registrados manualmente" },
+      { label: "Em andamento", value: goals.length - completed, raw: true, color: "income", icon: "target", note: "Objetivos que você está construindo" },
+      { label: "Concluídas", value: completed, raw: true, color: "gold", icon: "check", note: "Metas que atingiram o valor desejado" },
+    ]) + `<p class="goals-note">Aportes acompanham valores que você já reservou e não criam receitas ou despesas. A sugestão mensal inclui o mês atual.</p>` +
+    (goals.length ? `<div class="goals-grid">${goals.map((goal, index) => {
+      const summary = summaries[index];
+      const status = summary.completed ? "Concluída" : summary.overdue ? "Prazo vencido" : "Em andamento";
+      const percentage = valuesHidden ? "••••" : new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 }).format(summary.percentage);
+      const entries = goal.contributions.map((entry, position) => ({ ...entry, position }))
+        .sort((a, b) => b.date.localeCompare(a.date) || b.position - a.position);
+      return `<article class="card goal-card"><div class="goal-heading"><span class="goal-symbol">${icon("target")}</span><span class="status-pill ${summary.completed ? "paid" : summary.overdue ? "pending" : "paused"}">${status}</span></div><h2>${esc(goal.name)}</h2><p class="goal-deadline">${goal.targetDate ? `Até ${dateLabel(goal.targetDate)}` : "Sem prazo definido"}</p><p class="goal-saved">${money(summary.saved)}</p><p class="goal-target">de ${money(goal.targetAmount)} <strong>${percentage}%</strong></p><progress class="goal-progress" ${valuesHidden ? 'hidden' : ''} value="${summary.percentage}" max="100" aria-label="Progresso de ${esc(goal.name)}" aria-valuetext="${esc(money(summary.saved))} de ${esc(money(goal.targetAmount))}, ${percentage}%">${percentage}%</progress><div class="goal-planning"><div><span>Falta guardar</span><strong>${money(summary.remaining)}</strong></div><div><span>${summary.completed ? "Objetivo alcançado" : summary.overdue ? "Hora de rever o prazo" : summary.monthlySuggestion === null ? "Defina um prazo" : "Sugestão por mês"}</span><strong>${summary.completed ? "Parabéns!" : summary.monthlySuggestion === null ? "—" : money(summary.monthlySuggestion)}</strong></div></div><div class="goal-actions"><button class="primary-button" data-action="goal-contribution" data-id="${esc(goal.id)}">${icon("plus")} Adicionar aporte</button>${actionButton("edit-goal", "Editar " + goal.name, goal.id)}${actionButton("delete-goal", "Excluir meta " + goal.name, goal.id, "trash", "danger")}</div><details class="goal-history"><summary>Aportes (${entries.length})</summary>${entries.length ? `<ul>${entries.map((entry) => `<li><div><time datetime="${entry.date}">${dateLabel(entry.date)}</time><strong>${money(entry.amount)}</strong></div><button class="icon-button danger" data-action="delete-goal-contribution" data-id="${esc(goal.id)}" data-contribution-id="${esc(entry.id)}" aria-label="Excluir aporte de ${esc(money(entry.amount))} em ${dateLabel(entry.date)} da meta ${esc(goal.name)}">${icon("trash")}</button></li>`).join("")}</ul>` : `<p>Adicione seu primeiro aporte para acompanhar o progresso.</p>`}</details></article>`;
+    }).join("")}</div>` : `<section class="card goals-empty"><span class="goal-symbol">${icon("target")}</span><h2>O que você quer conquistar?</h2><p>Uma reserva de emergência, uma viagem ou um novo projeto. Dê um nome ao seu objetivo.</p><button class="primary-button" data-action="new-goal">${icon("plus")} Criar minha primeira meta</button></section>`);
+}
+
 function stats(items) {
   return `<div class="summary-grid">${items.map((item) => `<article class="stat-card"><span class="stat-icon ${item.color}">${icon(item.icon)}</span><div class="stat-copy"><p class="stat-label">${esc(item.label)}</p><p class="stat-value ${item.color}">${item.raw ? esc(item.value) : esc(money(item.value))}</p>${item.note ? `<small>${esc(item.note)}</small>` : ""}</div></article>`).join("")}</div>`;
 }
@@ -205,46 +261,76 @@ function sortedTransactions() {
     .sort((a, b) => b.date.localeCompare(a.date) || b.index - a.index);
 }
 function chart() {
+  if (valuesHidden) return hiddenChart();
   const categories = M.getCategoryTotals(client.profile, view.month);
   if (!categories.length)
     return empty("Seu gráfico começa aqui", "Os gastos pagos aparecerão por categoria.");
   const total = categories.reduce((s, c) => s + c.amount, 0);
   let cursor = 0;
-  const stops = categories
+  const segments = categories
     .map((c) => {
       const start = cursor;
-      cursor += (c.amount / total) * 100;
-      return `${c.color} ${start}% ${cursor}%`;
+      const portion = (c.amount / total) * 100;
+      cursor += portion;
+      return `<circle class="donut-segment" cx="50" cy="50" r="43.5" fill="none" stroke="${esc(c.color)}" stroke-width="13" pathLength="100" stroke-dasharray="${portion} ${100 - portion}" stroke-dashoffset="${-start}" style="--segment-duration:${portion * 11}ms;--segment-delay:${start * 11}ms"/>`;
     })
-    .join(",");
-  return `<div class="category-chart"><div class="donut" role="img" aria-label="Gastos pagos por categoria: ${esc(money(total))}" style="background:conic-gradient(${stops})"><div class="donut-center"><strong>${money(total)}</strong><span>Total de gastos</span></div></div><div class="chart-legend">${categories.map((c) => `<div class="legend-row"><span class="color-dot" style="--category-color:${c.color}"></span><span>${esc(c.name)}</span><strong>${money(c.amount)}</strong></div>`).join("")}</div></div>`;
+    .join("");
+  return `<div class="category-chart"><div class="donut" role="img" aria-label="Gastos pagos por categoria: ${esc(money(total))}"><svg class="donut-ring" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><g transform="rotate(-90 50 50)">${segments}</g></svg><div class="donut-center"><strong>${money(total)}</strong><span>Total de gastos</span></div></div><div class="chart-legend">${categories.map((c) => `<div class="legend-row"><span class="color-dot" style="--category-color:${c.color}"></span><span>${esc(c.name)}</span><strong>${money(c.amount)}</strong></div>`).join("")}</div></div>`;
 }
+function activityBars(series) {
+  if (valuesHidden) return hiddenChart();
+  const maximum = Math.max(1, ...series.flatMap((day) => [day.income, day.expense]));
+  return `<div class="activity-bars" aria-hidden="true">${series.map((day) => `<div class="activity-day" title="${dateLabel(day.date)} · Entradas ${money(day.income)} · Saídas ${money(day.expense)}"><i class="activity-income" style="--bar-height:${day.income / maximum * 100}%"></i><i class="activity-expense" style="--bar-height:${day.expense / maximum * 100}%"></i></div>`).join("")}</div><div class="chart-axis" aria-hidden="true"><span>01 ${new Intl.DateTimeFormat("pt-BR", { month: "short" }).format(new Date(view.month + "-15T12:00:00"))}</span><span>Atividade diária</span><span>${series.length}</span></div>`;
+}
+
+function balanceChart(series) {
+  if (valuesHidden) return hiddenChart();
+  const low = Math.min(0, ...series.map((day) => day.balance));
+  const high = Math.max(0, ...series.map((day) => day.balance));
+  const range = high - low || 1;
+  const points = series.map((day, index) => `${10 + index / (series.length - 1) * 650},${205 - (day.balance - low) / range * 185}`);
+  const line = `M${points.join(" L")}`;
+  const summary = `Saldo acumulado de ${monthLabel()}. Menor saldo: ${money(low)}. Maior saldo: ${money(high)}. Saldo final: ${money(series.at(-1).balance)}.`;
+  return `<figure class="balance-figure"><svg class="balance-svg" viewBox="0 0 680 225" preserveAspectRatio="none" role="img" aria-label="${esc(summary)}"><defs><linearGradient id="balance-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--gold)" stop-opacity=".20"/><stop offset="100%" stop-color="var(--gold)" stop-opacity="0"/></linearGradient></defs><path class="chart-grid-line" d="M10 20H660 M10 112.5H660 M10 205H660"/><path class="balance-area" d="${line} L660,218 L10,218 Z" fill="url(#balance-fill)"/><path class="balance-line" d="${line}" pathLength="1"/><circle class="balance-end" cx="660" cy="${205 - (series.at(-1).balance - low) / range * 185}" r="4"/></svg><figcaption class="chart-axis"><span>Dia 01</span><span>Dia ${Math.ceil(series.length / 2)}</span><span>Dia ${series.length}</span></figcaption></figure><details class="chart-data"><summary>Ver valores por dia ${icon("list")}</summary><div class="chart-data-scroll"><table class="data-table"><caption class="sr-only">Entradas, despesas e saldo acumulado de ${esc(monthLabel())}</caption><thead><tr><th>Data</th><th>Entradas</th><th>Despesas</th><th>Saldo</th></tr></thead><tbody>${series.map((day) => `<tr><td>${dateLabel(day.date)}</td><td>${money(day.income)}</td><td>${money(day.expense)}</td><td>${money(day.balance)}</td></tr>`).join("")}</tbody></table></div></details>`;
+}
+
 function dashboard() {
   const all = sortedTransactions(),
     pending = all
       .filter((tx) => tx.type === "expense" && tx.status === "pending")
       .sort((a, b) => a.date.localeCompare(b.date));
+  const summary = M.getMonthSummary(client.profile, view.month);
+  const series = M.getDailyCashFlow(client.profile, view.month);
+  const percent = summary.income > 0 ? summary.expense / summary.income * 100 : null;
+  const incomes = client.profile.categories.filter((c) => c.type === "income").map((c) => ({
+    ...c, amount: all.filter((tx) => tx.type === "income" && tx.status === "paid" && tx.categoryId === c.id).reduce((sum, tx) => sum + tx.amount, 0),
+  })).filter((c) => c.amount > 0).sort((a, b) => b.amount - a.amount);
   return (
     header(
       greeting(),
-      "Suas entradas e despesas, com as contas feitas automaticamente.",
+      "Um olhar sobre seu dinheiro. Cada movimento no lugar.",
       "new-transaction",
       "Adicionar movimentação",
     ) +
-    monthlyStats() +
-    `<div class="dashboard-grid"><section class="card"><div class="card-header"><h2 class="card-title">${icon("chart")} Gastos por categoria</h2></div>${chart()}</section><section class="card"><div class="card-header"><h2 class="card-title">${icon("clock")} Próximas contas</h2>${pending.length ? `<span class="status-pill pending">${pending.length} pendente${pending.length === 1 ? "" : "s"}</span>` : ""}</div>${
+    `<div class="overview-grid">
+    <section class="card overview-balance" aria-labelledby="overview-balance-title"><div class="panel-heading"><h2 id="overview-balance-title">Seu saldo do mês</h2><span class="unit-label">BRL · R$</span></div><p class="balance-value ${summary.balance < 0 ? "expense" : ""}">${money(summary.balance)}</p><p class="balance-explainer">Entradas recebidas menos despesas pagas</p><div class="activity-legend"><span class="legend-income">Entradas</span><span class="legend-expense">Saídas</span></div>${activityBars(series)}</section>
+    <section class="card overview-income"><div class="panel-heading"><h2>Entradas do mês</h2>${icon("wallet")}</div><p class="panel-value">${money(summary.income)}</p><div class="income-stack">${incomes.length ? incomes.slice(0, 3).map((c, index) => `<div class="source-card source-${index}"><span>${icon("up")} ${esc(c.name)}</span><strong>${money(c.amount)}</strong></div>`).join("") : `<p class="panel-note">Suas entradas recebidas aparecerão aqui.</p>`}</div><div class="panel-footer"><span>A receber</span><strong>${money(summary.pendingIncome)}</strong></div></section>
+    <section class="card overview-gauge"><div class="panel-heading"><h2>Renda utilizada</h2>${icon("down")}</div><div class="spending-gauge"><svg viewBox="0 0 190 110" aria-hidden="true"><path class="gauge-track" d="M20 95 A75 75 0 0 1 170 95"/><path class="gauge-fill" d="M20 95 A75 75 0 0 1 170 95" pathLength="100" stroke-dasharray="${percent === null ? 0 : Math.min(100, percent)} 100"/></svg><strong>${valuesHidden ? "••••" : percent === null ? "—" : new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 }).format(percent) + "%"}</strong></div><p class="gauge-description">${valuesHidden ? "Valores ocultos" : percent === null ? "Adicione uma entrada para comparar." : percent > 100 ? "Despesas acima das entradas recebidas" : "das entradas recebidas no mês"}</p><div class="panel-footer"><span>Despesas pagas</span><strong>${money(summary.expense)}</strong></div></section>
+    <section class="card overview-trend"><div class="panel-heading"><h2>Seu dinheiro, dia a dia</h2><span class="quiet-badge">${esc(monthLabel())}</span></div><div class="trend-values"><div><span>Saldo acumulado</span><strong class="${summary.balance < 0 ? "expense" : ""}">${money(summary.balance)}</strong></div><p>Somente valores<br>pagos e recebidos</p></div>${balanceChart(series)}</section>
+    <section class="card overview-allocation"><div class="panel-heading"><h2>Para onde foi</h2>${icon("chart")}</div><p class="panel-note">Gastos pagos por categoria</p>${chart()}</section>
+    <section class="card overview-pending"><div class="panel-heading"><h2>Próximas contas</h2><span class="agenda-badge">${pending.length} pendente${pending.length === 1 ? "" : "s"}</span></div><p class="pending-total">${money(summary.pendingExpense)}</p><p class="pending-caption">em despesas a pagar neste mês</p>${
       pending.length
         ? `<div class="upcoming-list">${pending
             .slice(0, 4)
             .map(
               (tx) =>
-                `<div class="upcoming-item"><span class="stat-icon gold">${icon("calendar")}</span><div><strong>${esc(tx.description)}</strong><small class="${tx.date < today() ? "expense" : ""}">${dateLabel(tx.date)}${tx.date < today() ? " · Vencida" : ""}</small></div><span class="expense">${money(tx.amount)}</span>${actionButton("pay", "Marcar " + tx.description + " como paga", tx.id, "check")}</div>`,
+                `<div class="upcoming-item"><div><strong>${esc(tx.description)}</strong><small>${dateLabel(tx.date)}${tx.date < today() ? " · Vencida" : ""}</small></div><span>${money(tx.amount)}</span>${actionButton("pay", "Marcar " + tx.description + " como paga", tx.id, "check")}</div>`,
             )
             .join(
               "",
-            )}</div><button class="text-button" data-action="view-pending">Ver contas pendentes ${icon("arrow")}</button>`
-        : empty("Tudo em dia", "Suas contas pendentes aparecerão aqui.")
-    }</section></div><section class="card table-card"><div class="card-header"><h2 class="card-title">${icon("list")} Últimas movimentações</h2><button class="text-button" data-page="movimentacoes">Ver todas ${icon("arrow")}</button></div>${all.length ? transactionTable(all.slice(0, 5), false) : empty("Comece pelas suas entradas", "Use Adicionar movimentação para registrar suas entradas e despesas.")}</section>`
+            )}</div><button class="agenda-button" data-action="view-pending">Ver contas pendentes ${icon("arrow")}</button>`
+        : `<div class="agenda-empty">${icon("check")}<strong>Tudo em dia.</strong><p>Nenhuma despesa pendente neste mês.</p></div><button class="agenda-button" data-page="recorrentes">Contas recorrentes ${icon("arrow")}</button>`
+    }</section><section class="card table-card overview-recent"><div class="card-header"><h2 class="card-title">Últimas movimentações</h2><button class="text-button" data-page="movimentacoes">Ver todas ${icon("arrow")}</button></div>${all.length ? transactionTable(all.slice(0, 5), false) : empty("Comece pelas suas entradas", "Use Adicionar movimentação para registrar suas entradas e despesas.")}</section></div>`
   );
 }
 function option(value, label, current) {
@@ -422,11 +508,14 @@ function profilePage() {
       "export-backup",
       "Exportar backup",
     ) +
-    `<div class="profile-grid"><section class="card profile-card"><div class="card-header"><h2 class="card-title">${icon("person")} Dados pessoais</h2></div><div class="profile-intro"><span id="profile-avatar-preview">${avatar(p, "preview-avatar")}</span><div><strong>${esc(p.name)}</strong><p>Perfil pessoal</p><button class="secondary-button" data-action="choose-avatar">Alterar foto</button><button class="text-button" data-action="remove-avatar">Remover foto</button></div></div><form id="profile-form" class="profile-fields" data-salary="${M.getDefaultSalary(p)}"><label class="field">Nome completo<input name="name" id="profile-name" value="${esc(p.name)}" maxlength="80" autocomplete="name" required></label><label class="field">Nome para a saudação<input name="displayName" id="profile-display-name" value="${esc(p.displayName)}" maxlength="80" required><small class="input-help">É assim que seu nome aparecerá no início.</small></label><label class="field">Salário padrão (R$)<input name="salary" id="profile-salary" type="text" inputmode="decimal" maxlength="18" autocomplete="off" value="${(M.getDefaultSalary(p) / 100).toFixed(2).replace(".", ",")}" aria-describedby="profile-salary-help" required><small id="profile-salary-help" class="input-help">Corrige o salário deste mês sem duplicar entradas. Meses anteriores permanecem iguais. Use 0 se não houver salário.</small></label><label class="field">E-mail da conta<input type="email" value="${esc(client.user?.email || "")}" autocomplete="off" readonly aria-readonly="true"><small class="input-help">Use este e-mail e sua senha para acessar em qualquer aparelho.</small></label><label class="field">Aparência<select name="theme" id="profile-theme">${option("dark", "Escuro · preto e dourado", p.theme)}${option("light", "Claro · branco e dourado", p.theme)}</select></label><p class="error-message" id="profile-error" role="alert" hidden></p><div class="form-actions"><button class="primary-button" type="submit">${icon("check")} Salvar alterações</button></div></form></section><section class="card preferences"><div class="card-header"><h2 class="card-title">${icon("sun")} Preferências</h2></div><label class="field">Moeda<input value="Real brasileiro (R$)" readonly aria-readonly="true"></label><label class="field">Idioma<input value="Português (Brasil)" readonly aria-readonly="true"></label><div class="notice">${icon("clock")} <div><strong>Saudação automática</strong><p>Bom dia, boa tarde ou boa noite, conforme o horário do seu dispositivo.</p></div></div><div class="account-session"><p class="input-help">Suas informações ficam salvas na sua conta. Ao voltar, você vai direto para o resumo.</p><button class="secondary-button" data-action="leave">${icon("exit")} Sair da conta</button></div></section><section class="card sync-card full-width"><div class="card-header"><h2 class="card-title">${icon("download")} Seus dados</h2></div><p>Suas alterações são sincronizadas automaticamente. Você também pode guardar uma cópia das suas finanças.</p><div class="backup-actions"><button class="secondary-button" data-action="export-backup">${icon("download")} Exportar backup</button><button class="secondary-button" data-action="import-backup">${icon("upload")} Restaurar backup</button><button class="text-button" data-action="refresh">${icon("refresh")} Atualizar agora</button></div><small class="input-help">O backup guarda movimentações, categorias e contas recorrentes. Restaurar um arquivo substitui esses dados na sua conta após sua confirmação.</small></section></div><input id="avatar-file" class="file-input-hidden" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Escolher foto do perfil" hidden>`
+    `<div class="profile-grid"><section class="card profile-card"><div class="card-header"><h2 class="card-title">${icon("person")} Dados pessoais</h2></div><div class="profile-intro"><span id="profile-avatar-preview">${avatar(p, "preview-avatar")}</span><div><strong>${esc(p.name)}</strong><p>Perfil pessoal</p><button class="secondary-button" data-action="choose-avatar">Alterar foto</button><button class="text-button" data-action="remove-avatar">Remover foto</button></div></div><form id="profile-form" class="profile-fields" data-salary="${M.getDefaultSalary(p)}"><label class="field">Nome completo<input name="name" id="profile-name" value="${esc(p.name)}" maxlength="80" autocomplete="name" required></label><label class="field">Nome para a saudação<input name="displayName" id="profile-display-name" value="${esc(p.displayName)}" maxlength="80" required><small class="input-help">É assim que seu nome aparecerá no início.</small></label><label class="field">Salário padrão (R$)<input name="salary" id="profile-salary" type="text" inputmode="decimal" maxlength="18" autocomplete="off" value="${(M.getDefaultSalary(p) / 100).toFixed(2).replace(".", ",")}" aria-describedby="profile-salary-help" required><small id="profile-salary-help" class="input-help">Corrige o salário deste mês sem duplicar entradas. Meses anteriores permanecem iguais. Use 0 se não houver salário.</small></label><label class="field">E-mail da conta<input type="email" value="${esc(client.user?.email || "")}" autocomplete="off" readonly aria-readonly="true"><small class="input-help">Use este e-mail e sua senha para acessar em qualquer aparelho.</small></label><label class="field">Aparência<select name="theme" id="profile-theme">${option("dark", "Escuro · grafite e lima", p.theme)}${option("light", "Claro · branco e oliva", p.theme)}</select></label><p class="error-message" id="profile-error" role="alert" hidden></p><div class="form-actions"><button class="primary-button" type="submit">${icon("check")} Salvar alterações</button></div></form></section><section class="card preferences"><div class="card-header"><h2 class="card-title">${icon("sun")} Preferências</h2></div><label class="field">Moeda<input value="Real brasileiro (R$)" readonly aria-readonly="true"></label><label class="field">Idioma<input value="Português (Brasil)" readonly aria-readonly="true"></label><div class="notice">${icon("clock")} <div><strong>Saudação automática</strong><p>Bom dia, boa tarde ou boa noite, conforme o horário do seu dispositivo.</p></div></div><div class="account-session"><p class="input-help">Suas informações ficam salvas na sua conta. Ao voltar, você vai direto para o resumo.</p><button class="secondary-button" data-action="leave">${icon("exit")} Sair da conta</button></div></section><section class="card sync-card full-width"><div class="card-header"><h2 class="card-title">${icon("download")} Seus dados</h2></div><p>Suas alterações são sincronizadas automaticamente. Você também pode guardar uma cópia das suas finanças.</p><div class="backup-actions"><button class="secondary-button" data-action="export-backup">${icon("download")} Exportar backup</button><button class="secondary-button" data-action="import-backup">${icon("upload")} Restaurar backup</button><button class="text-button" data-action="refresh">${icon("refresh")} Atualizar agora</button></div><small class="input-help">O backup guarda movimentações, categorias, contas recorrentes e metas com seus aportes. Restaurar um arquivo substitui esses dados na sua conta após sua confirmação.</small></section></div><input id="avatar-file" class="file-input-hidden" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Escolher foto do perfil" hidden>`
   );
 }
 function renderRoute() {
   if (!client.profile) return;
+  // Filters and background refreshes should not restart the entrance animation.
+  const chartView = `${client.user?.id}:${view.page}:${view.month}:${client.revision}`;
+  const animateCharts = chartView !== lastChartView;
   if (view.category !== "all" && !category(view.category)) view.category = "all";
   const current = document.activeElement,
     focusId = main.contains(current) ? current.id : null;
@@ -439,9 +528,17 @@ function renderRoute() {
     movimentacoes: movements,
     categorias: categoriesPage,
     recorrentes: recurringPage,
+    metas: goalsPage,
     perfil: profilePage,
   }[view.page]();
+  if (animateCharts) {
+    for (const chart of main.querySelectorAll(".page-finance-art, .category-chart, .overview-grid")) {
+      chart.setAttribute("data-chart-animate", "");
+    }
+  }
+  lastChartView = chartView;
   enhanceFields(main);
+  applyValueVisibility();
   if (focusId) {
     const next = $(focusId);
     if (next) {
@@ -543,6 +640,7 @@ function showModal(title, body, footer = "") {
   if (!client.profile || lockAccount) return;
   modal.innerHTML = `<div class="modal-header"><h2 id="modal-title">${esc(title)}</h2><button type="button" class="icon-button modal-close" data-close-modal aria-label="Fechar janela">${icon("close")}</button></div><div class="modal-body">${body}</div>${footer ? `<div class="modal-footer">${footer}</div>` : ""}`;
   enhanceFields(modal);
+  applyValueVisibility();
   modal.showModal();
   modal.querySelector("input:not([type=hidden]),select")?.focus();
 }
@@ -578,6 +676,17 @@ function typeField(type) {
 }
 function valueField(amount) {
   return `<label class="field">Valor (R$)<input name="amount" id="entry-amount" inputmode="decimal" placeholder="0,00" value="${amount ? (amount / 100).toFixed(2).replace(".", ",") : ""}" required autocomplete="off" maxlength="18"></label>`;
+}
+function goalModal(goalId = null) {
+  const goal = goalId ? client.profile.goals?.find((item) => item.id === goalId) : null;
+  if (goalId && !goal) return;
+  showModal(goal ? "Editar meta" : "Nova meta",
+    `<form id="goal-form" data-id="${esc(goalId || "")}" class="form-grid"><label class="field full-width">Nome da meta<input id="goal-name" name="name" value="${esc(goal?.name || "")}" maxlength="80" placeholder="Ex.: reserva de emergência" required></label><label class="field full-width">Valor desejado (R$)<input id="goal-target" name="targetAmount" inputmode="decimal" value="${goal ? (goal.targetAmount / 100).toFixed(2).replace(".", ",") : ""}" maxlength="18" autocomplete="off" required></label><label class="field full-width">Prazo (opcional)<input type="date" id="goal-deadline" name="targetDate" min="1900-01-01" max="9999-12-31" value="${goal?.targetDate || ""}"></label><p class="input-help full-width">Depois, registre seus aportes para acompanhar quanto já guardou. A meta não altera o saldo do mês.</p>${formFooter()}</form>`);
+}
+function goalContributionModal(goalId) {
+  const goal = client.profile.goals?.find((item) => item.id === goalId);
+  if (!goal) return;
+  showModal("Adicionar aporte", `<form id="goal-contribution-form" data-id="${esc(goalId)}" class="form-grid"><p class="input-help full-width">Meta: <strong>${esc(goal.name)}</strong></p>${valueField()}<label class="field">Data do aporte<input id="goal-contribution-date" type="date" name="date" min="1900-01-01" max="9999-12-31" value="${today()}" required></label><p class="input-help full-width">Informe um valor que você já reservou. Este registro não gera uma despesa ou uma nova entrada.</p>${formFooter("Adicionar aporte")}</form>`);
 }
 function parseMoney(raw, allowZero = false) {
   const value = String(raw).replace(/R\$|\s/g, "");
@@ -692,7 +801,7 @@ modal.addEventListener("change", (event) => {
 modal.addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.target;
-  if (!["transaction-form", "category-form", "recurrence-form", "confirm-form"].includes(form.id))
+  if (!["transaction-form", "category-form", "recurrence-form", "confirm-form", "goal-form", "goal-contribution-form"].includes(form.id))
     return;
   const data = Object.fromEntries(new FormData(form));
   try {
@@ -715,6 +824,13 @@ modal.addEventListener("submit", async (event) => {
           return id ? M.updateTransaction(p, id, payload) : M.addTransaction(p, payload);
         });
         toast("Movimentação salva.");
+      } else if (form.id === "goal-form") {
+        const payload = { name: data.name, targetAmount: parseMoney(data.targetAmount), targetDate: data.targetDate || null };
+        await client.mutate((p) => id ? M.updateGoal(p, id, payload) : M.addGoal(p, payload));
+        toast("Meta salva.");
+      } else if (form.id === "goal-contribution-form") {
+        await client.mutate((p) => M.addGoalContribution(p, id, { amount: parseMoney(data.amount), date: data.date }));
+        toast("Aporte registrado.");
       } else if (form.id === "category-form") {
         await client.mutate((p) => (id ? M.updateCategory(p, id, data) : M.addCategory(p, data)));
         toast("Categoria salva.");
@@ -856,6 +972,29 @@ function lockApp(user = client.user) {
 async function doAction(button) {
   const { action, id, value } = button.dataset;
   switch (action) {
+    case "toggle-values":
+      toggleValueVisibility();
+      break;
+    case "new-goal":
+      goalModal();
+      break;
+    case "edit-goal":
+      goalModal(id);
+      break;
+    case "goal-contribution":
+      goalContributionModal(id);
+      break;
+    case "delete-goal": {
+      const goal = client.profile.goals?.find((item) => item.id === id);
+      if (goal) confirmModal("Excluir meta?", `Excluir “${goal.name}” e seu histórico de aportes? O saldo e as movimentações serão mantidos.`, () => client.mutate((p) => M.deleteGoal(p, id)));
+      break;
+    }
+    case "delete-goal-contribution": {
+      const goal = client.profile.goals?.find((item) => item.id === id);
+      const entry = goal?.contributions.find((item) => item.id === button.dataset.contributionId);
+      if (entry) confirmModal("Excluir aporte?", `Remover o registro de ${money(entry.amount)} da meta “${goal.name}”? O dinheiro e as movimentações não serão alterados.`, () => client.mutate((p) => M.deleteGoalContribution(p, id, entry.id)));
+      break;
+    }
     case "new-salary":
       transactionModal(null, {
         type: "income",
@@ -1079,18 +1218,20 @@ $("import-file").addEventListener("change", async (event) => {
       categories: imported.categories,
       transactions: imported.transactions,
       recurrences: imported.recurrences,
+      goals: imported.goals ?? [],
     };
     if (imported.salary) replacement.salary = structuredClone(imported.salary);
     else delete replacement.salary;
     client.validateProfileSize(replacement);
     confirmModal(
       "Restaurar suas finanças?",
-      `As movimentações, categorias e contas recorrentes atuais serão substituídas pelo backup, com ${imported.transactions.length} movimentações. Seu nome e seu acesso à conta serão mantidos. Exporte um backup atual antes de continuar, se quiser guardá-lo.`,
+      `As movimentações, categorias, contas recorrentes e metas atuais serão substituídas pelo backup, com ${imported.transactions.length} movimentações. Seu nome e seu acesso à conta serão mantidos. Exporte um backup atual antes de continuar, se quiser guardá-lo.`,
       async () => {
         await client.mutate((p) => {
           p.categories = structuredClone(imported.categories);
           p.transactions = structuredClone(imported.transactions);
           p.recurrences = structuredClone(imported.recurrences);
+          p.goals = structuredClone(imported.goals ?? []);
           if (imported.salary) p.salary = structuredClone(imported.salary);
           else delete p.salary;
         });
@@ -1142,14 +1283,12 @@ function showWelcomeError(message, id = "welcome-error") {
 }
 function showWelcomeStep(step, animate = true) {
   const screens = {
-      intro: "welcome-intro",
       auth: "welcome-auth",
       details: "welcome-details",
       legacy: "welcome-legacy",
       locked: "welcome-locked",
     },
     titles = {
-      intro: "welcome-title",
       auth: "auth-title",
       details: "details-title",
       legacy: "legacy-title",
@@ -1163,9 +1302,10 @@ function showWelcomeStep(step, animate = true) {
     $("welcome-screen").setAttribute("aria-labelledby", titles[step]);
     document.querySelector(".welcome-card").setAttribute("aria-labelledby", titles[step]);
     $("welcome-error").hidden = true;
+    $("welcome-screen").dataset.step = step;
   };
   const focus = () => {
-    (step === "intro" ? $("welcome-start") : $(titles[step])).focus({ preventScroll: true });
+    $(titles[step]).focus({ preventScroll: true });
   };
   if (!animate) {
     welcomeMotion.cancel();
@@ -1174,7 +1314,7 @@ function showWelcomeStep(step, animate = true) {
     return Promise.resolve();
   }
   return welcomeMotion
-    .run(outgoing, commit, () => target, { direction: step === "intro" ? -1 : 1 })
+    .run(outgoing, commit, () => target)
     .then((completed) => {
       if (completed) focus();
     });
@@ -1186,15 +1326,17 @@ function setAuthMode(mode) {
   $("auth-show-password").textContent = "Mostrar";
   $("auth-show-password").setAttribute("aria-pressed", "false");
   $("auth-show-password").setAttribute("aria-label", "Mostrar senha");
-  $("auth-title").textContent = signup ? "Crie sua conta" : "Entre na sua conta";
+  $("auth-title").textContent = signup ? "Criar conta" : "Entrar";
   $("auth-subtitle").textContent = signup
     ? "Um acesso só seu para cuidar das suas finanças."
-    : "Suas finanças, em qualquer aparelho.";
+    : "Acesse sua conta com e-mail e senha.";
   for (const button of document.querySelectorAll("[data-auth-mode]")) {
     const active = button.dataset.authMode === mode;
     button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", String(active));
+    button.hidden = active;
   }
+  $("auth-switch-copy").textContent = signup ? "Já tem uma conta?" : "Ainda não tem uma conta?";
   $("auth-password").autocomplete = signup ? "new-password" : "current-password";
   $("auth-password").minLength = signup ? 8 : 1;
   $("auth-password").placeholder = signup ? "Crie uma senha" : "Sua senha";
@@ -1207,7 +1349,7 @@ function setAuthMode(mode) {
   $("auth-submit").innerHTML = (signup ? "Criar minha conta" : "Entrar") + " " + icon("arrow");
   $("auth-context").textContent = legacyProfiles.length
     ? "Você poderá vincular seu histórico anterior depois de entrar."
-    : "Entre com o mesmo e-mail e senha no celular ou no computador.";
+    : "Suas informações acompanham você em qualquer aparelho.";
 }
 function prepareSetup() {
   $("welcome-name").value = "";
@@ -1314,12 +1456,9 @@ async function continueAccount() {
   await prepareSetup();
 }
 
-$("welcome-start").addEventListener("click", () => {
-  if (!initializing) showWelcomeStep("auth");
-});
-$("auth-back").addEventListener("click", () => showWelcomeStep("intro"));
 for (const button of document.querySelectorAll("[data-auth-mode]"))
   button.addEventListener("click", () => {
+    if (initializing) return;
     setAuthMode(button.dataset.authMode);
     $("auth-email").focus();
   });
@@ -1502,6 +1641,7 @@ async function initialize() {
     if (token && !legacyProfiles.some((profile) => profile.token === token))
       legacyProfiles.unshift({ id: "legacy-link", name: "Meu perfil anterior", token });
     setAuthMode("signin");
+    showWelcomeStep("auth", false);
     if (isStaticPreview) {
       $("server-help").hidden = false;
       return;
@@ -1516,17 +1656,16 @@ async function initialize() {
         "O acesso anterior está incompleto. Abra o endereço original para vincular seu histórico.",
       );
     if (legacyProfiles.length) {
-      $("welcome-intro-context").hidden = false;
-      $("welcome-intro-context").textContent =
-        "Crie seu acesso com e-mail e senha para continuar com seu histórico.";
+      $("auth-context").textContent = "Entre ou crie uma conta para vincular seu histórico anterior.";
     }
   } catch (error) {
     showWelcomeError(
       error.message || "Não foi possível verificar sua conta. Tente entrar novamente.",
+      "auth-error",
     );
   } finally {
     initializing = false;
-    $("welcome-start").disabled = false;
+    $("auth-submit").disabled = false;
     $("welcome-screen").removeAttribute("aria-busy");
   }
 }

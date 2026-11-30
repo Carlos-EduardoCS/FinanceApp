@@ -1,4 +1,4 @@
-/* Minhas Finanças — champagne gold, graphite surfaces and a calm visual rhythm. */
+/* Aurora Finance App — champagne gold, graphite surfaces and a calm visual rhythm. */
 :root {
   color-scheme: dark;
   --bg: #111315;
@@ -21,7 +21,8 @@
   --shadow: 0 24px 90px rgba(0, 0, 0, 0.18);
   --radius: 16px;
   --sidebar-width: 252px;
-  font-family: "Poppins", system-ui, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+  font-optical-sizing: auto;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -937,9 +938,15 @@ textarea {
   letter-spacing: -0.35px;
   white-space: nowrap;
 }
+.brand-name {
+  min-width: 0;
+  white-space: normal;
+  line-height: 1.25;
+}
 .brand-icon {
   display: inline-flex;
   color: var(--gold);
+  flex-shrink: 0;
 }
 .brand-icon .icon {
   width: 27px;

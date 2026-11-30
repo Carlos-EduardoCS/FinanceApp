@@ -197,6 +197,75 @@ function safeSum(values) {
   }
   return total;
 }
+
+function goalPayload(payload) {
+  return {
+    name: textField(payload.name, "Nome da meta", 80),
+    targetAmount: amountField(payload.targetAmount),
+    targetDate: payload.targetDate == null ? null : dateField(payload.targetDate),
+  };
+}
+function validateGoal(input) {
+  shape(input, ["id", "name", "targetAmount", "targetDate", "createdAt", "contributions"], "Meta");
+  const goal = {
+    id: identifier(input.id, "Meta"),
+    ...goalPayload(input),
+    createdAt: timestampField(input.createdAt),
+    contributions: listField(input.contributions, "Lista de aportes", 1000).map((entry) => {
+      shape(entry, ["id", "amount", "date"], "Aporte");
+      return { id: identifier(entry.id, "Aporte"), amount: amountField(entry.amount), date: dateField(entry.date) };
+    }),
+  };
+  uniqueIds(goal.contributions, "Lista de aportes");
+  if (safeSum(goal.contributions.map((entry) => entry.amount)) > MAX_AMOUNT)
+    fail("O valor guardado ultrapassa o limite permitido por meta.");
+  return goal;
+}
+
+/** Goals track manual reservations; they never create or alter cash-flow transactions. */
+export function addGoal(profile, payload) {
+  const clean = goalPayload(payload);
+  if ((profile.goals?.length ?? 0) >= 100) fail("O limite de 100 metas foi atingido.");
+  const goal = { id: id("goal"), ...clean, createdAt: now(), contributions: [] };
+  (profile.goals ??= []).push(goal);
+  return goal;
+}
+export function updateGoal(profile, goalId, changes) {
+  const goal = itemById(profile.goals ?? [], goalId, "Meta");
+  const clean = goalPayload({ ...goal, ...changes });
+  Object.assign(goal, clean);
+  return goal;
+}
+export function deleteGoal(profile, goalId) {
+  return removeItem(profile.goals ?? [], goalId, "Meta");
+}
+export function addGoalContribution(profile, goalId, payload) {
+  const goal = itemById(profile.goals ?? [], goalId, "Meta");
+  const clean = { id: id("contribution"), amount: amountField(payload.amount), date: dateField(payload.date) };
+  if (goal.contributions.length >= 1000) fail("O limite de 1.000 aportes por meta foi atingido.");
+  if (safeSum([...goal.contributions.map((entry) => entry.amount), clean.amount]) > MAX_AMOUNT)
+    fail("O valor guardado ultrapassa o limite permitido por meta.");
+  goal.contributions.push(clean);
+  return clean;
+}
+export function deleteGoalContribution(profile, goalId, contributionId) {
+  const goal = itemById(profile.goals ?? [], goalId, "Meta");
+  return removeItem(goal.contributions, contributionId, "Aporte");
+}
+export function getGoalSummary(goal, atDate = localTodayISO()) {
+  dateField(atDate);
+  const saved = safeSum(goal.contributions.map((entry) => entry.amount));
+  const remaining = Math.max(0, goal.targetAmount - saved);
+  const completed = remaining === 0;
+  const overdue = !completed && goal.targetDate !== null && goal.targetDate < atDate;
+  const months = goal.targetDate === null || overdue ? null
+    : monthIndex(goal.targetDate.slice(0, 7)) - monthIndex(atDate.slice(0, 7)) + 1;
+  return {
+    saved, remaining, completed, overdue,
+    percentage: completed ? 100 : Math.floor(saved / goal.targetAmount * 1000) / 10,
+    monthlySuggestion: months === null ? null : Math.ceil(remaining / months),
+  };
+}
 function assertTransactionTotal(profile, transaction, excludingId = null) {
   const month = transaction.date.slice(0, 7);
   let total = transaction.amount;
@@ -554,6 +623,30 @@ export function getMonthSummary(profile, month) {
     count: transactions.length,
   };
 }
+/** Daily paid cash flow; pending transactions never change the realized balance. */
+export function getDailyCashFlow(profile, month) {
+  monthField(month);
+  const [year, monthNumber] = month.split("-").map(Number);
+  const days = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+  const series = Array.from({ length: days }, (_, index) => ({
+    date: `${month}-${String(index + 1).padStart(2, "0")}`,
+    income: 0,
+    expense: 0,
+    balance: 0,
+  }));
+  for (const transaction of profile.transactions) {
+    if (transaction.status !== "paid" || transaction.date.slice(0, 7) !== month) continue;
+    const day = series[Number(transaction.date.slice(8, 10)) - 1];
+    day[transaction.type] = safeSum([day[transaction.type], transaction.amount]);
+  }
+  let balance = 0;
+  for (const day of series) {
+    balance += day.income - day.expense;
+    day.balance = balance;
+  }
+  return series;
+}
+
 export function getCategoryTotals(profile, month) {
   monthField(month);
   return profile.categories
@@ -592,9 +685,10 @@ export function validateProfile(input) {
       "transactions",
       "recurrences",
       "salary",
+      "goals",
     ],
     "Perfil",
-    ["salary"],
+    ["salary", "goals"],
   );
   if (input.theme !== "dark" && input.theme !== "light") fail("Tema inválido.");
   if (
@@ -716,6 +810,10 @@ export function validateProfile(input) {
       fail("O salário padrão referencia um lançamento inválido.");
     profile.salary = { amount: salaryAmountField(input.salary.amount), transactionId };
   }
+  if (Object.hasOwn(input, "goals")) {
+    profile.goals = listField(input.goals, "Lista de metas", 100).map(validateGoal);
+    uniqueIds(profile.goals, "Lista de metas");
+  }
   return profile;
 }
 export function validateState(input) {
@@ -800,6 +898,12 @@ export function importProfileIntoState(state, json) {
         ? transactionIds.get(source.salary.transactionId)
         : null,
     };
+  if (source.goals)
+    imported.goals = source.goals.map((goal) => ({
+      ...goal,
+      id: id("goal"),
+      contributions: goal.contributions.map((entry) => ({ ...entry, id: id("contribution") })),
+    }));
   // Validate completely before mutating the destination; a malformed backup cannot partially overwrite data.
   const clean = validateProfile(imported);
   state.profiles.push(clean);

@@ -3,6 +3,22 @@ import assert from 'node:assert/strict';
 import { IdleLockController, IDLE_TIMEOUT_MS } from '../dist/idle.mjs';
 import { sessionIdleRemaining } from '../storage/auth.mjs';
 
+test('native browser timers keep the Window receiver when a session starts and stops', t => {
+  let scheduled = 0, locked = 0;
+  t.mock.method(globalThis, 'setTimeout', function(callback, delay) {
+    assert.equal(this, globalThis);
+    assert.equal(typeof callback, 'function');
+    assert.ok(delay > 0);
+    return ++scheduled;
+  });
+  t.mock.method(globalThis, 'clearTimeout', function() { assert.equal(this, globalThis); });
+  const controller = new IdleLockController({ touch: async () => ({}), onLock: () => locked++ });
+  controller.start('ana');
+  assert.equal(scheduled, 1);
+  controller.lock();
+  assert.equal(locked, 1);
+});
+
 function fixture(options = {}) {
   let time = 1000000, next = 0, locks = 0, touches = 0;
   const timers = new Map(), messages = [];

@@ -3,123 +3,82 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#111315" />
+    <meta name="theme-color" content="#0b0c0b" />
     <meta
       name="description"
-      content="Organize suas receitas, despesas e contas recorrentes em um perfil pessoal, com uma visão clara das suas finanças."
+      content="Aurora Finance App: organize suas receitas, despesas e contas recorrentes, com uma visão clara das suas finanças."
     />
-    <title></title>
+    <title>Aurora Finance App — Controle financeiro</title>
+    <meta name="application-name" content="Aurora Finance App" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./fonts/poppins.css" />
     <link rel="stylesheet" href="./styles.css" />
     <link rel="stylesheet" href="./welcome-wallpaper.css" />
+    <link rel="stylesheet" href="./auth.css" />
+    <link rel="stylesheet" href="./finance-pages.css" />
+    <link rel="stylesheet" href="./dashboard.css" />
+    <link rel="stylesheet" href="./goals.css" />
     <script src="./app.mjs" type="module"></script>
   </head>
   <body data-theme="dark">
-    <section id="welcome-screen" class="welcome-screen" aria-labelledby="welcome-title">
-      <div class="welcome-wallpaper" aria-hidden="true"></div>
-      <section class="welcome-card" aria-labelledby="welcome-title">
-        <div id="welcome-intro">
-          <span class="welcome-icon" data-icon="hand" aria-hidden="true"></span>
-          <h1 id="welcome-title" class="welcome-title">Seja bem-vindo!</h1>
-          <p class="welcome-subtitle"></p>
-          <p class="welcome-intro-help">Organize suas entradas, despesas e defina metas.</p>
-          <button id="welcome-start" class="primary-button welcome-start" type="button" disabled>
-            Vamos começar
-            <span data-icon="arrow" aria-hidden="true"></span>
-          </button>
-          <p id="welcome-intro-context" class="input-help" hidden></p>
+    <section id="welcome-screen" class="welcome-screen auth-screen" aria-labelledby="auth-title">
+      <header class="auth-header">
+        <div class="auth-brand" aria-label="Aurora Finance App">
+          <span class="auth-brand-icon" data-icon="wallet" aria-hidden="true"></span>
+          <span><strong>Aurora</strong><small>FINANCE APP</small></span>
         </div>
-        <div id="welcome-auth" hidden>
-          <p class="welcome-step-label">Seu acesso</p>
-          <h1 id="auth-title" class="setup-title" tabindex="-1">Entre na sua conta</h1>
-          <p id="auth-subtitle" class="welcome-subtitle">Suas finanças, em qualquer aparelho.</p>
-          <div class="segmented auth-mode" role="group" aria-label="Acessar sua conta">
-            <button
-              id="auth-signin"
-              class="segment active"
-              type="button"
-              data-auth-mode="signin"
-              aria-pressed="true"
-            >
-              Entrar
-            </button>
-            <button
-              id="auth-signup"
-              class="segment"
-              type="button"
-              data-auth-mode="signup"
-              aria-pressed="false"
-            >
-              Criar conta
-            </button>
+        <span class="auth-header-note"><span data-icon="person" aria-hidden="true"></span> Seu espaço financeiro</span>
+      </header>
+      <div class="auth-art" aria-hidden="true">
+        <img class="auth-space" src="./assets/aurora-space.png" alt="" width="1024" height="683" fetchpriority="high" />
+        <div class="finance-illustration">
+          <div class="finance-orbit orbit-one"></div><div class="finance-orbit orbit-two"></div>
+          <div class="finance-coin"><span>R$</span><small>REAL BRASILEIRO</small></div>
+          <div class="finance-coin coin-small"><span>$</span></div>
+          <div class="finance-chart">
+            <span class="finance-chart-label">Evolução financeira</span>
+            <span class="finance-chart-arrow" data-icon="up"></span>
+            <div class="finance-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="finance-chart-footer"><span>Planejar.</span><span>Crescer.</span></div>
           </div>
+          <div class="finance-flow"><span class="finance-flow-icon" data-icon="wallet"></span><span><strong>Entradas e despesas</strong><small>Tudo em equilíbrio</small></span><span data-icon="check"></span></div>
+        </div>
+        <div class="auth-story">
+          <p class="auth-eyebrow">CLAREZA PARA AS SUAS ESCOLHAS</p>
+          <h2>Seu dinheiro.<br><span>Um novo horizonte.</span></h2>
+          <p>Organize suas entradas, acompanhe seus gastos e cuide do seu futuro.</p>
+        </div>
+      </div>
+      <section class="welcome-card auth-panel" aria-labelledby="auth-title">
+        <div id="welcome-auth">
+          <p class="welcome-step-label">SUAS FINANÇAS COMEÇAM AQUI</p>
+          <h1 id="auth-title" class="setup-title auth-title" tabindex="-1">Entrar</h1>
+          <p id="auth-subtitle" class="welcome-subtitle">Acesse sua conta com e-mail e senha.</p>
           <form id="auth-form" class="welcome-form auth-form">
-            <label class="field" for="auth-email"
-              >E-mail
-              <input
-                id="auth-email"
-                name="email"
-                type="email"
-                maxlength="254"
-                inputmode="email"
-                autocomplete="username"
-                autocapitalize="none"
-                spellcheck="false"
-                placeholder="voce@exemplo.com"
-                required
-              />
+            <label class="field auth-email-field" for="auth-email">E-mail
+              <span class="auth-email-icon"><img src="./assets/mail.svg" alt="" aria-hidden="true" /></span>
+              <input id="auth-email" name="email" type="email" maxlength="254" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="voce@exemplo.com" required />
             </label>
             <div class="field">
               <label for="auth-password">Senha</label>
               <span class="password-field">
-                <input
-                  id="auth-password"
-                  name="password"
-                  type="password"
-                  maxlength="128"
-                  autocomplete="current-password"
-                  placeholder="Sua senha"
-                  aria-describedby="auth-password-help"
-                  required
-                />
-                <button
-                  id="auth-show-password"
-                  class="password-toggle"
-                  type="button"
-                  aria-controls="auth-password"
-                  aria-pressed="false"
-                  aria-label="Mostrar senha"
-                >
-                  Mostrar
-                </button>
+                <input id="auth-password" name="password" type="password" maxlength="128" autocomplete="current-password" placeholder="Sua senha" aria-describedby="auth-password-help" required />
+                <button id="auth-show-password" class="password-toggle" type="button" aria-controls="auth-password" aria-pressed="false" aria-label="Mostrar senha">Mostrar</button>
               </span>
-              <span id="auth-password-help" class="input-help" hidden
-                >Use uma senha com pelo menos 8 caracteres.</span
-              >
+              <span id="auth-password-help" class="input-help" hidden>Use uma senha com pelo menos 8 caracteres.</span>
             </div>
-            <label id="auth-confirm-field" class="field" for="auth-confirm" hidden
-              >Confirmar senha
-              <input
-                id="auth-confirm"
-                name="confirmPassword"
-                type="password"
-                minlength="8"
-                maxlength="128"
-                autocomplete="new-password"
-                placeholder="Digite a senha novamente"
-                disabled
-              />
+            <label id="auth-confirm-field" class="field" for="auth-confirm" hidden>Confirmar senha
+              <input id="auth-confirm" name="confirmPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="Digite a senha novamente" disabled />
             </label>
             <p id="auth-error" class="error-message" role="alert" hidden></p>
-            <button id="auth-submit" class="primary-button" type="submit">
-              Entrar <span data-icon="arrow" aria-hidden="true"></span>
-            </button>
-            <button id="auth-back" class="text-button welcome-back" type="button">Voltar</button>
+            <button id="auth-submit" class="primary-button" type="submit" disabled>Entrar <span data-icon="arrow" aria-hidden="true"></span></button>
           </form>
-          <p id="auth-context" class="welcome-footer">
-            Entre com o mesmo e-mail e senha no celular ou no computador.
-          </p>
+          <div class="auth-switch" role="group" aria-label="Acessar ou criar conta">
+            <span id="auth-switch-copy">Ainda não tem uma conta?</span>
+            <button id="auth-signup" class="text-button" type="button" data-auth-mode="signup" aria-pressed="false">Criar conta</button>
+            <button id="auth-signin" class="text-button" type="button" data-auth-mode="signin" aria-pressed="true" hidden>Entrar</button>
+          </div>
+          <p id="auth-context" class="welcome-footer">Suas informações acompanham você em qualquer aparelho.</p>
+          <p class="auth-security"><span data-icon="check" aria-hidden="true"></span> Acesso pessoal. Dados protegidos.</p>
         </div>
         <div id="welcome-locked" hidden>
           <span class="welcome-icon" data-icon="wallet" aria-hidden="true"></span>
@@ -274,9 +233,10 @@
 
     <div id="app-shell" class="app-shell" hidden>
       <aside id="sidebar" class="sidebar" aria-label="Navegação principal">
+        <a class="skip-link" href="#main-content">Pular para o conteúdo</a>
         <div class="brand">
           <span class="brand-icon" data-icon="wallet" aria-hidden="true"></span>
-          <span>Minhas Finanças</span>
+          <span class="brand-name">Aurora Finance App</span>
         </div>
         <nav class="nav-links" aria-label="Abas do seu perfil">
           <button class="nav-button active" type="button" data-page="resumo" aria-current="page">
@@ -294,6 +254,10 @@
           <button class="nav-button" type="button" data-page="recorrentes">
             <span data-icon="calendar" aria-hidden="true"></span>
             <span>Contas recorrentes</span>
+          </button>
+          <button class="nav-button" type="button" data-page="metas">
+            <span data-icon="target" aria-hidden="true"></span>
+            <span>Metas</span>
           </button>
           <button class="nav-button" type="button" data-page="perfil">
             <span data-icon="person" aria-hidden="true"></span>

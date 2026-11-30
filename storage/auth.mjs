@@ -58,7 +58,7 @@ export function createAuthentication({ dataDir, databaseURL = '', cloud = false,
         || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : origin);
       if (!configuredOrigin) throw new StorageUnavailableError();
       const auth = betterAuth({
-        appName: 'FinanceApp', database, secret: authSecret, baseURL: configuredOrigin,
+        appName: 'Aurora Finance App', database, secret: authSecret, baseURL: configuredOrigin,
         basePath: '/api/auth', trustedOrigins: [new URL(configuredOrigin).origin],
         emailAndPassword: { enabled: true, requireEmailVerification: false,
           autoSignIn: true, minPasswordLength: 8, maxPasswordLength: 128 },

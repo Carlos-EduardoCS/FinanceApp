@@ -1,14 +1,44 @@
-# Controle financeiro pessoal
+# Aurora Finance App — Controle financeiro pessoal
 
-Primeira versão para uso pessoal e familiar, com perfis independentes, visual em preto e dourado e uma entrada com nome e salário, sem pedir e-mail ou senha.
+Aplicativo para uso pessoal e familiar, com contas independentes, e-mail e senha, visual em grafite, verde-lima e lilás e dados sincronizados entre aparelhos.
 
-Ao abrir o endereço do projeto, a primeira tela mostra **Seja bem-vindo! Vamos começar?**. Clique em **Vamos começar** para ir à segunda tela, informar seu **nome e salário** e escolher **Ver meu resumo**. O salário é registrado como uma entrada recebida no mês atual, e o resumo já mostra o saldo inicial com a saudação conforme o horário do aparelho. Informe zero se não houver salário. Os perfis começam com categorias prontas e **sem valores de demonstração**.
+Ao abrir o endereço do projeto, o app mostra diretamente **Entrar**. Não existe uma página anterior de boas-vindas. Use **Criar conta** para cadastrar e-mail e senha, com confirmação da senha. Depois do primeiro cadastro, informe nome e salário uma única vez. Perfis já configurados abrem o resumo diretamente ao entrar; uma sessão ainda válida também pode abrir o resumo automaticamente.
 
-Ao retornar por um perfil lembrado ou pelo link pessoal, a tela de informações mostra os dados já registrados. Continuar abre o resumo sem registrar o salário novamente. Alterações nos dados pessoais e nos lançamentos ficam disponíveis dentro do app.
+O salário é registrado como entrada recebida no mês atual, e o resumo calcula o saldo e mostra a saudação conforme o horário do aparelho. Informe zero se não houver salário. Os perfis começam com categorias prontas e sem valores de demonstração. O bloqueio após cinco minutos de inatividade continua pedindo a mesma senha do cadastro.
+
+O acesso adapta a composição desktop/mobile do [Login / SignUp Web & Mobile App Design, de Ibrahim Memon](https://www.figma.com/design/x2kjStJo8sBATq6AvlT4Y7/Login---SignUp-Web---Mobile-App-Design--Community-?node-id=0-1). A imagem de fundo e o ícone de e-mail estão salvos em dist/assets; a paleta de verde-lima e lilás, as moedas em reais, os gráficos e os elementos de entradas/despesas pertencem à adaptação do Aurora. Os elementos ilustrativos não representam os dados de um usuário. O formulário usa os campos e a autenticação existentes, com rótulos flutuantes.
+
+A tipografia usa a fonte nativa da Apple (San Francisco/SF Pro) em sistemas Apple, SF Pro quando disponível localmente e Segoe UI no Windows, com alternativa genérica do sistema nos demais aparelhos. A mesma família é herdada por títulos, campos e botões em todas as telas. Os arquivos do pacote SF Pro não são incluídos na publicação, conforme a [licença da Apple](https://developer.apple.com/fonts/).
+
+## Resumo financeiro
+
+O resumo usa uma grade responsiva de cartões: saldo do mês, entradas recebidas por fonte, proporção da renda utilizada, saldo acumulado por dia, categorias e contas pendentes. As barras comparam entradas e saídas diárias. Somente registros pagos ou recebidos alteram o saldo realizado; os pendentes continuam separados. A opção “Ver valores por dia” abre uma tabela acessível com os dados do gráfico. Meses vazios e saldos negativos são representados sem valores de demonstração. A nova camada visual está em `dist/dashboard.css`, com tokens compartilhados em `dist/tokens.css` e decisões em `design.md`.
+
+## Identidade visual das abas
+
+Resumo, Movimentações, Categorias, Contas recorrentes e Meu perfil compartilham os elementos financeiros do login: moedas em reais, uma ilustração de gráfico no cabeçalho, detalhes em verde-lima nos cartões e botões. A composição se adapta ao celular e aos temas escuro e claro. As ilustrações são decorativas e não representam valores da conta; saldos e gráficos financeiros continuam sendo calculados a partir dos registros do perfil.
+
+## Metas
+
+A aba **Metas** reúne nome, valor desejado, prazo opcional, valor guardado, progresso, valor restante e sugestão mensal. A sugestão divide o valor restante pelos meses até o prazo, incluindo o mês atual, com arredondamento para cima em centavos. Uma meta sem prazo não sugere um valor mensal; um prazo vencido é sinalizado para revisão. Aportes acima do objetivo mantêm o valor real e mostram a meta concluída.
+
+Os aportes são registros manuais de dinheiro já reservado. Eles não criam receitas ou despesas, não alteram o saldo e não movimentam dinheiro entre contas. Cada aporte guarda valor e data, com exclusão mediante confirmação para corrigir erros. Metas podem ser editadas ou excluídas. O histórico fica separado por perfil, sincroniza pela mesma API autenticada e participa dos backups.
+
+O campo `goals` é uma extensão opcional do JSON do perfil; não exige migração SQL. Perfis e backups anteriores continuam válidos. Gravações antigas que omitem o campo preservam as metas existentes; uma lista explícita substitui as metas, respeitando a revisão do perfil. Restaurar um backup antigo sem metas limpa as metas após a confirmação que informa a substituição. Publique frontend e servidor juntos; abas antigas devem ser recarregadas para ler os novos dados. Uma reversão não remove os dados salvos, mas versões anteriores sem suporte ao campo podem exigir reaplicar esta versão para abrir esses perfis.
+
+Limites: 100 metas por perfil, 1.000 aportes por meta e os mesmos limites de valor por meta e de tamanho de perfil já usados na sincronização. A camada visual está em `dist/goals.css`.
+
+## Ocultar valores
+
+O botão de olho junto ao título de cada aba alterna entre mostrar e ocultar valores monetários e percentuais financeiros. Gráficos de atividade, saldo e categorias recebem um marcador “Valores ocultos”; barras de progresso e o indicador de renda utilizada também deixam de mostrar os dados enquanto a opção estiver ativa. Datas, nomes e contagens continuam legíveis.
+
+A preferência é um booleano local (`aurora.hide-values`) por navegador, mantido ao navegar e recarregar. Nenhum valor financeiro é guardado nessa preferência ou enviado ao servidor ao alterná-la. Navegadores com armazenamento bloqueado continuam permitindo a alternância durante a sessão.
+
+Campos de salário, valor e objetivo usam caracteres protegidos enquanto os valores estão ocultos. Alternar o olho no perfil preserva nome, salário e foto ainda não salvos. Cálculos, dados do perfil e arquivos de exportação continuam usando os valores reais; o recurso oferece privacidade visual, sem substituir o bloqueio por inatividade.
 
 ## Movimento das telas
 
-As telas de boas-vindas e informações e as cinco abas — **Resumo, Movimentações, Categorias, Contas recorrentes e Meu perfil** — usam transições suaves. Se você mudar de aba rapidamente, a última escolha determina a tela aberta.
+As telas de login, cadastro e informações e as cinco abas — **Resumo, Movimentações, Categorias, Contas recorrentes e Meu perfil** — usam transições suaves. Se você mudar de aba rapidamente, a última escolha determina a tela aberta.
 
 Depois de confirmar o formulário de nome e salário, aparece um loader com três bolinhas douradas que saltam sobre suas sombras. Ele dura **3 segundos**, contados desde sua exibição, e abre o resumo automaticamente. O perfil já está salvo antes dessa animação. O loader aparece somente nessa passagem do formulário para o resumo; trocar de aba usa as transições suaves comuns.
 
@@ -60,7 +90,7 @@ No celular, acesse `http://IP-DO-COMPUTADOR:4173`, substituindo `IP-DO-COMPUTADO
 
 ## Publicação e armazenamento
 
-O aplicativo está publicado em [FinanceApp](https://finance-app-tau-mauve.vercel.app), com **Vercel + Neon PostgreSQL**. Os seis perfis locais foram transferidos com os links de acesso preservados e cópia de segurança mantida. Na Vercel, o servidor grava os perfis no Neon por uma conexão configurada apenas no servidor. A interface mantém o cadastro por nome e salário e o acesso por link pessoal. Confira os passos e o estado da publicação em [PUBLICACAO.md](PUBLICACAO.md).
+O aplicativo está publicado em [Aurora Finance App](https://finance-app-tau-mauve.vercel.app), com **Vercel + Neon PostgreSQL**. Os seis perfis locais foram transferidos com os links de acesso preservados e cópia de segurança mantida. Na Vercel, o servidor grava os perfis no Neon por uma conexão configurada apenas no servidor. A interface mantém o cadastro por nome e salário e o acesso por link pessoal. Confira os passos e o estado da publicação em [PUBLICACAO.md](PUBLICACAO.md).
 
 Sem `DATABASE_URL`, o computador continua usando `data/financas.sqlite`. Essa pasta deve permanecer entre reinícios e novas versões. Na Vercel, a conexão Neon é obrigatória: uma configuração ausente ou uma falha no banco não cria outro banco local temporário. As credenciais, o banco SQLite e seus backups ficam fora do Git e do envio à Vercel.
 

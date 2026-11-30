@@ -1,10 +1,10 @@
-# Publicar o FinanceApp com Vercel e Neon
+# Publicar o Aurora Finance App com Vercel e Neon
 
 O código foi atualizado diretamente nesta pasta. Ele mantém os perfis sem senha, os links pessoais, as regras financeiras e as animações existentes. A hospedagem e a conexão com o banco exigem uma conta Vercel autorizada e um banco Neon conectado ao projeto.
 
 ## Estado confirmado em 7 de outubro de 2026
 
-- Endereço de uso: [FinanceApp](https://finance-app-tau-mauve.vercel.app).
+- Endereço de uso: [Aurora Finance App](https://finance-app-tau-mauve.vercel.app).
 - Projeto Vercel `carlos-eduardocs/finance-app`, plano Hobby, Node.js 24 e função em São Paulo (`gru1`).
 - Neon `finance-app-db` no plano Free, conectado e com a tabela `finance_profiles` preparada. Os termos foram aceitos pelo titular.
 - Produção e desenvolvimento usam o banco principal. Preview usa o banco lógico separado `finance_app_preview` e uma credencial própria, guardada de forma privada. Essa credencial não consegue ler os perfis principais.

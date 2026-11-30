@@ -267,7 +267,13 @@ export function createFinanceServer({
           objectWithFields(body, ['profile', 'revision']);
           if (!Number.isSafeInteger(body.revision) || body.revision < 1) throw new RequestError(400, 'A versão dos dados é inválida.');
           let profile;
-          try { profile = validateProfile(body.profile); }
+          try {
+            profile = validateProfile(body.profile);
+            // Older clients omit goals. Only an explicit goals array can replace saved goals.
+            const current = JSON.parse(row.data);
+            if (!Object.hasOwn(body.profile, 'goals') && Object.hasOwn(current, 'goals'))
+              profile = validateProfile({ ...profile, goals: current.goals });
+          }
           catch (error) { throw new RequestError(400, error.message); }
           if (profile.id !== row.id) throw new RequestError(403, 'Sua conta não pode alterar outro perfil.');
           if (cloud && Buffer.byteLength(JSON.stringify(profile)) > maxBodyBytes - 1_024) {

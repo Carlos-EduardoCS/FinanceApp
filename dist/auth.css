@@ -1,0 +1,128 @@
+/* Figma's illustrated split layout, adapted to Aurora's financial identity. */
+html:has(#welcome-screen:not([hidden])), body:has(#welcome-screen:not([hidden])) { min-width: 0; }
+.auth-screen {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(410px, 1fr);
+  align-items: center;
+  place-items: unset;
+  padding: 112px 5.5vw 70px 0;
+  background: #0c0d10;
+  min-height: 100svh;
+  color: var(--text);
+}
+.auth-screen::after { display: none; }
+.auth-header {
+  position: absolute;
+  top: 34px;
+  left: 4.5vw;
+  right: 5.5vw;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  z-index: 3;
+}
+.auth-brand { display: flex; align-items: center; gap: 13px; }
+.auth-brand strong { display: block; font-size: 27px; line-height: 1.15; letter-spacing: -.9px; font-weight: 700; }
+.auth-brand small { display: block; color: var(--gold); font-size: 10px; letter-spacing: 3.4px; margin-top: 4px; }
+.auth-brand-icon { color: var(--gold); display: flex; }
+.auth-brand-icon .icon { width: 33px; height: 33px; }
+.auth-header-note { display: flex; align-items: center; gap: 9px; font-size: 12px; color: #aba9a3; }
+.auth-header-note .icon { width: 17px; height: 17px; color: var(--gold); }
+.auth-art { align-self: stretch; min-height: 615px; position: relative; }
+.auth-space { position: absolute; inset: -112px 0 -70px; width: 100%; height: calc(100% + 182px); object-fit: cover; object-position: right top; transform: scaleX(-1); filter: grayscale(1) sepia(.9) saturate(.85) brightness(.38); opacity: .7; pointer-events: none; }
+.auth-art::after { content: ''; position: absolute; inset: -112px -2px -70px 0; background: linear-gradient(90deg, transparent 45%, #0c0d10 100%), linear-gradient(0deg, #0c0d10, transparent 60%); pointer-events: none; }
+.finance-illustration { position: absolute; inset: 12px 4% 34% 0; z-index: 1; }
+.finance-orbit { position: absolute; width: 76%; height: 37%; left: 3%; top: 21%; border: 1px solid #d7bb7c26; border-radius: 50%; transform: rotate(-28deg); }
+.orbit-two { width: 95%; height: 56%; left: -13%; top: 16%; transform: rotate(28deg); opacity: .55; }
+.finance-coin { position: absolute; width: clamp(175px, 21vw, 315px); aspect-ratio: 1; left: 9%; top: -1%; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 2px solid #edd093; border-radius: 50%; color: #3c2b10; background: radial-gradient(circle at 28% 22%, #fff0c8, #d3b26e 48%, #9b773d 82%, #665127); box-shadow: inset 0 0 0 9px #edd09366, inset 0 0 0 12px #7c5e2d66, 0 0 65px #c99b4522, 12px 24px 50px #0009; transform: rotate(-14deg); }
+.finance-coin::before { content: ''; position: absolute; inset: 19px; border: 1px solid #76582066; border-radius: 50%; }
+.finance-coin span { font-size: clamp(58px, 7vw, 102px); font-weight: 650; line-height: 1.1; text-shadow: 0 2px 0 #ffffff4d; }
+.finance-coin small { margin-top: 14px; font-size: clamp(8px, .8vw, 11px); letter-spacing: 2px; font-weight: 600; }
+.coin-small { width: clamp(75px, 8vw, 110px); left: 63%; top: 3%; transform: rotate(13deg); box-shadow: inset 0 0 0 5px #edd09366, 12px 24px 35px #0008; opacity: .8; }
+.coin-small::before { inset: 10px; }
+.coin-small span { font-size: 42px; }
+.finance-chart { position: absolute; top: 39%; left: 37%; width: min(275px, 54%); padding: 21px 23px 16px; background: linear-gradient(120deg, #26262bec, #14171cee); border: 1px solid #d7bb7c4d; border-radius: 17px; box-shadow: 0 18px 45px #0008; transform: rotate(-5deg); backdrop-filter: blur(14px); }
+.finance-chart-label { display: block; font-size: 12px; color: #f0e6d1; padding-right: 20px; }
+.finance-chart-arrow { position: absolute; right: 19px; top: 20px; color: #b3ceb6; }
+.finance-chart-arrow .icon { width: 18px; height: 18px; }
+.finance-bars { display: flex; align-items: end; gap: 12px; height: 96px; margin: 17px 0; border-bottom: 1px solid #d7bb7c30; }
+.finance-bars i { flex: 1; height: 22%; border-radius: 4px 4px 0 0; background: linear-gradient(#e8cb89, #8f753f); }
+.finance-bars i:nth-child(2) { height: 37%; }.finance-bars i:nth-child(3) { height: 31%; }.finance-bars i:nth-child(4) { height: 58%; }.finance-bars i:nth-child(5) { height: 49%; }.finance-bars i:nth-child(6) { height: 74%; }.finance-bars i:nth-child(7) { height: 93%; }
+.finance-chart-footer { display: flex; justify-content: space-between; gap: 10px; color: #aaa69c; font-size: 10px; }
+.finance-flow { position: absolute; top: 70%; left: 3%; display: flex; align-items: center; gap: 11px; padding: 16px 14px; border: 1px solid #d7bb7c33; border-radius: 13px; background: #191b20ed; box-shadow: 0 16px 35px #0008; transform: rotate(3deg); }
+.finance-flow strong { display: block; font-size: 12px; font-weight: 500; }.finance-flow small { display: block; font-size: 10px; color: #aaa69c; margin-top: 4px; }
+.finance-flow-icon { color: var(--gold); }.finance-flow > .icon { display: none; }
+.auth-story { position: absolute; left: 8%; right: 4%; bottom: 10px; z-index: 2; }
+.auth-eyebrow { color: #aaa69c; font-size: 10px; letter-spacing: 2.3px; margin: 0 0 17px; }
+.auth-story h2 { font-size: clamp(32px, 3.4vw, 49px); line-height: 1.12; letter-spacing: -1.7px; margin: 0 0 19px; font-weight: 650; }
+.auth-story h2 span { background: linear-gradient(110deg, #f2dbab, #bc9453); color: transparent; background-clip: text; }
+.auth-story > p:last-child { max-width: 355px; font-size: 13px; line-height: 1.8; color: #b4b0a7; margin: 0; }
+.auth-panel { position: relative; z-index: 2; width: min(100%, 460px); margin: 0 0 0 auto; padding: 28px 0; text-align: left; border: none; background: transparent; box-shadow: none; border-radius: 0; animation: none; }
+.auth-panel .welcome-step-label { font-size: 10px; letter-spacing: 2px; margin-bottom: 15px; }
+.auth-panel .auth-title { font-size: clamp(45px, 5vw, 64px); line-height: 1.12; letter-spacing: -1.9px; margin-bottom: 18px; font-weight: 700; }
+.auth-panel .welcome-subtitle { font-size: 14px; line-height: 1.75; max-width: 390px; }
+.auth-panel .auth-form { margin-top: 34px; gap: 23px; }
+.auth-panel .auth-form .input-container { background: #ffffff04; border-radius: 9px 9px 0 0; padding-inline: 17px; }
+.auth-panel .auth-form .input-container > .label { left: 17px; right: 17px; }
+.auth-panel .auth-form .input-container > .underline { left: 17px; width: calc(100% - 34px); }
+.auth-panel .auth-form .input-container > input { min-height: 45px; border-bottom-width: 1px; font-size: 14px; }
+.auth-screen .auth-panel .auth-form .field .input-container > input { background: transparent; border: none; border-bottom: 1px solid var(--line); border-radius: 0; }
+.auth-panel .setup-title:focus { outline: none; }
+.auth-panel .auth-form .input-container:focus-within { background: #d7bb7c08; }
+.auth-panel .auth-form .password-field .input-container > input { padding-right: 75px !important; }
+.auth-panel .auth-form .password-toggle { right: 13px; font-size: 11px; }
+.auth-email-field { position: relative; }
+.auth-email-icon { position: absolute; z-index: 1; left: 16px; top: 37px; display: flex; pointer-events: none; }
+.auth-panel .auth-form .auth-email-field .input-container { padding-left: 56px; }
+.auth-panel .auth-form .auth-email-field .input-container > .label { left: 56px; }
+.auth-panel .auth-form .auth-email-field .input-container > .underline { left: 56px; width: calc(100% - 73px); }
+.auth-panel .primary-button { min-height: 58px; border-radius: 13px; background: linear-gradient(100deg, #b98e47, #e5c991); border: 1px solid #f1dca24d; color: #19160f; font-size: 15px; font-weight: 600; box-shadow: 0 6px 25px #bd92451a; }
+.auth-panel .primary-button:hover:not(:disabled) { background: linear-gradient(100deg, #d1a961, #efdaad); box-shadow: 0 7px 28px #bd924530; }
+.auth-switch { display: flex; justify-content: center; align-items: center; gap: 5px; border-top: 1px solid #ffffff16; margin-top: 29px; padding-top: 20px; color: #b4b0a7; font-size: 12px; flex-wrap: wrap; }
+.auth-switch .text-button { font-size: 12px; min-height: 36px; padding: 3px 7px; }
+.auth-panel .welcome-footer { text-align: center; font-size: 11px; line-height: 1.75; margin-top: 19px; }
+.auth-security { display: flex; justify-content: center; align-items: center; gap: 7px; color: #9f9b92; font-size: 10px; margin-top: 14px; }
+.auth-security .icon { width: 13px; height: 13px; color: var(--gold); }
+.auth-panel #welcome-locked .welcome-icon { width: 58px; height: 58px; margin-bottom: 22px; }
+.auth-panel #welcome-locked .welcome-icon .icon { width: 28px; height: 28px; animation: none; }
+.auth-screen[data-step="locked"] .finance-illustration { opacity: .65; }
+.auth-panel .welcome-form { margin-top: 26px; }
+.auth-panel #welcome-details .setup-title { font-size: 34px; }
+.auth-panel #welcome-details .welcome-salary-field { margin-top: 20px; }
+@media (min-width: 1550px) { .auth-screen { padding-right: 9vw; grid-template-columns: 1.2fr 1fr; }.auth-header { right: 9vw; }.auth-art { min-height: 680px; } }
+@media (min-width: 761px) and (max-height: 800px) {
+  .auth-screen { padding-top: 94px; padding-bottom: 30px; }
+  .auth-art { min-height: 580px; }
+  .auth-space { inset-block: -94px -30px; height: calc(100% + 124px); }
+  .auth-art::after { inset-block: -94px -30px; }
+  .auth-panel { padding-block: 0; }
+  .auth-panel .auth-title { font-size: 52px; margin-bottom: 14px; }
+  .auth-panel .auth-form { margin-top: 24px; gap: 16px; }
+  .auth-switch { margin-top: 20px; padding-top: 12px; }
+  .auth-panel .welcome-footer { margin-top: 12px; }
+  .auth-security { margin-top: 10px; }
+}
+@media (max-width: 1050px) and (min-width: 761px) { .auth-screen { grid-template-columns: minmax(0, 1fr) minmax(350px, 1fr); padding-right: 4vw; }.auth-story h2 { font-size: 34px; }.finance-chart { left: 25%; width: 65%; }.finance-coin { left: 2%; }.finance-flow { left: 4%; } }
+@media (max-width: 760px) {
+  .auth-screen { display: block; padding: 222px 27px 35px; overflow: hidden; }
+  .auth-header { top: 25px; left: 27px; right: 27px; align-items: start; }
+  .auth-brand { gap: 10px; }.auth-brand strong { font-size: 23px; }.auth-brand small { font-size: 8px; letter-spacing: 2.9px; }.auth-brand-icon .icon { width: 27px; height: 27px; }
+  .auth-header-note { display: none; }
+  .auth-art { position: absolute; top: 0; left: 0; right: 0; height: 395px; min-height: 0; pointer-events: none; }
+  .auth-space { inset: 0; height: 395px; transform: none; object-position: right top; opacity: .8; }
+  .auth-art::after { inset: 0; background: linear-gradient(0deg, #0c0d10 10%, #0c0d1059 65%, #0c0d1033); }
+  .finance-illustration { inset: 70px 0 auto; height: 235px; opacity: .6; }
+  .finance-coin { top: -53px; left: auto; right: -27px; width: 175px; transform: rotate(12deg); }
+  .finance-coin span { font-size: 64px; }.finance-coin small { font-size: 7px; letter-spacing: 1.2px; }.coin-small { display: none; }
+  .finance-chart { top: 18px; left: auto; right: 65px; width: 154px; padding: 11px 13px 9px; border-radius: 11px; transform: rotate(-8deg); }
+  .finance-chart-label { font-size: 8px; padding-right: 17px; }.finance-chart-arrow { right: 9px; top: 10px; }.finance-chart-arrow .icon { width: 12px; height: 12px; }
+  .finance-bars { height: 49px; gap: 6px; margin: 9px 0; }.finance-chart-footer { font-size: 7px; }.finance-flow,.finance-orbit,.auth-story { display: none; }
+  .auth-panel { width: min(100%, 430px); margin: 0 auto; padding: 0; }
+  .auth-panel .auth-title { font-size: 47px; margin-bottom: 17px; }.auth-panel .welcome-step-label { font-size: 9px; letter-spacing: 1.6px; margin-bottom: 12px; }
+  .auth-panel .welcome-subtitle { font-size: 13px; }.auth-panel .auth-form { margin-top: 28px; gap: 20px; }.auth-panel .primary-button { min-height: 54px; }
+  .auth-switch { margin-top: 25px; padding-top: 18px; }.auth-panel .welcome-footer { margin-top: 15px; }
+  .auth-screen[data-step="details"],.auth-screen[data-step="legacy"],.auth-screen[data-step="locked"] { padding-top: 160px; }
+}
+@media (max-width: 370px) { .auth-screen { padding-inline: 20px; }.auth-header { left: 20px; right: 20px; }.auth-panel .auth-title { font-size: 43px; } }
+@media (prefers-reduced-motion: reduce) { .auth-screen * { scroll-behavior: auto; } }
