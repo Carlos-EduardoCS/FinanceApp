@@ -25,7 +25,10 @@ html:has(#welcome-screen:not([hidden])), body:has(#welcome-screen:not([hidden]))
 .auth-brand { display: flex; align-items: center; gap: 13px; }
 .auth-brand strong { display: block; font-size: 27px; line-height: 1.15; letter-spacing: -.9px; font-weight: 700; }
 .auth-brand small { display: block; color: var(--gold); font-size: 10px; letter-spacing: 3.4px; margin-top: 4px; }
-.auth-brand-icon { color: var(--gold); display: flex; }
+.auth-brand-icon { display: flex; flex-shrink: 0; border-radius: 10px; overflow: hidden; }
+.auth-forgot { justify-self: end; padding-block: 6px; }
+.auth-panel #forgot-title { font-size: clamp(2rem, 4vw, 3rem); }
+#welcome-forgot > .text-button, #welcome-reset > .text-button { margin-top: 12px; }
 .auth-brand-icon .icon { width: 33px; height: 33px; }
 .auth-header-note { display: flex; align-items: center; gap: 9px; font-size: 12px; color: #aba9a3; }
 .auth-header-note .icon { width: 17px; height: 17px; color: var(--gold); }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
-import { FinanceClient, parseAccessToken } from '../dist/client.mjs';
+import { FinanceClient, parseAccessToken, parseResetToken } from '../dist/client.mjs';
 import { IdleLockController, IDLE_TIMEOUT_MS } from '../dist/idle.mjs';
 import * as M from '../dist/model.mjs';
 
@@ -28,7 +28,7 @@ class Element {
   replaceChildren() { this.innerHTML = ''; this.textContent = ''; }
   append() {}
 }
-async function screenFixture({ restored = false, hasProfile = true, preferences = new Map(), blockedPreferences = false } = {}) {
+async function screenFixture({ restored = false, hasProfile = true, preferences = new Map([['aurora.hide-values', 'false']]), blockedPreferences = false, opening = Promise.resolve(), sessionError = false, hash = '' } = {}) {
   const html = await readFile(new URL('../dist/index.html', import.meta.url), 'utf8');
   const nodes = new Map([...html.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)].map(match => {
     const node = new Element(match[1]); node.hidden = /\bhidden\b/.test(match[0]);
@@ -36,20 +36,27 @@ async function screenFixture({ restored = false, hasProfile = true, preferences 
   }));
   const node = id => nodes.get(id) ?? null;
   const doc = new Element(); doc.body = new Element(); doc.activeElement = new Element(); doc.hidden = false;
-  doc.getElementById = node; doc.querySelector = () => new Element();
+  doc.getElementById = node; doc.querySelector = selector => selector === 'form[aria-busy="true"]' ? null : new Element();
   node('auth-signup').dataset.authMode = 'signup'; node('auth-signin').dataset.authMode = 'signin';
   doc.querySelectorAll = selector => selector === '[data-auth-mode]' ? [node('auth-signup'), node('auth-signin')] : [];
-  const window = new Element(), location = { hostname: 'test.example', pathname: '/', search: '', hash: '', href: 'https://test.example/' };
+  const window = new Element(), location = { hostname: 'test.example', pathname: '/', search: '', hash, href: 'https://test.example/' + hash };
+  const reloads = [];
+  location.reload = () => reloads.push(true);
+  const navigations = [];
   const profile = M.findOrCreateProfile(M.createEmptyState(), 'Ana');
   M.setDefaultSalary(profile, 300000, '2026-10-08');
   const user = { id: 'user-ana', email: 'ana@example.test', name: 'Ana' };
   let signedIn = restored, currentProfile = hasProfile ? profile : null, time = 1000000, calls = [];
+  const transitions = [];
   const fetchImpl = async (url, options) => {
     calls.push({ url, options });
+    if (sessionError && url.endsWith('/auth/get-session')) throw new Error('Test network failure');
     let status = 200, body;
     if (url.endsWith('/auth/get-session')) body = signedIn ? { user, idleRemainingMs: IDLE_TIMEOUT_MS } : null;
     else if (url.endsWith('/auth/sign-out')) { signedIn = false; body = { success: true }; }
     else if (url.endsWith('/auth/sign-up/email')) { signedIn = true; body = { user }; }
+    else if (url.endsWith('/auth/request-password-reset')) body = { status: true };
+    else if (url.endsWith('/auth/reset-password')) { signedIn = false; body = { status: true }; }
     else if (url.endsWith('/auth/sign-in/email')) {
       const input = JSON.parse(options.body);
       if (input.email !== user.email || input.password !== 'Same-registration-password') { status = 401; body = { code: 'INVALID_EMAIL_OR_PASSWORD' }; }
@@ -71,21 +78,23 @@ async function screenFixture({ restored = false, hasProfile = true, preferences 
   class Idle extends IdleLockController { constructor(options) { super({ ...options, now: () => time, setTimer: noopTimer, clearTimer() {} }); } }
   const source = (await readFile(new URL('../dist/app.mjs', import.meta.url), 'utf8')).replace(/^import .*;\r?$/gm, '');
   const context = vm.createContext({
-    M, FinanceClient: Client, parseAccessToken, IdleLockController: Idle, IDLE_TIMEOUT_MS,
+    M, FinanceClient: Client, parseAccessToken, parseResetToken, IdleLockController: Idle, IDLE_TIMEOUT_MS,
     document: doc, window, location, URL, URLSearchParams, Intl, Date, structuredClone,
     setTimeout: noopTimer, clearTimeout() {}, setInterval: noopTimer,
     matchMedia: () => ({ matches: false, addEventListener() {} }),
-    history: { replaceState() {} }, hydrateIcons() {}, enhanceFields() {}, icon: () => '',
-    createTransitionController: () => ({ active: false, cancel() {}, async run(outgoing, commit) { commit(); return true; } }),
-    waitForSummaryLoader: async () => {},
+    history: { replaceState(_state, _title, path) { navigations.push(path); if (!path.includes('#')) location.hash = ''; } }, hydrateIcons() {}, enhanceFields() {}, icon: () => '', initializePWA() {},
+    createTransitionController: () => ({ active: false, cancel() {}, async run(outgoing, commit, incoming, options = {}) {
+      commit(); transitions.push({ target: incoming()?.id, ...options }); return true;
+    } }),
+    waitForSummaryLoader: () => opening,
     localStorage: {
       getItem(key) { if (blockedPreferences) throw new Error('blocked'); return preferences.get(key) ?? null; },
       setItem(key, value) { if (blockedPreferences) throw new Error('blocked'); preferences.set(key, value); },
     },
   });
-  vm.runInContext(`${source}\nglobalThis.api={client,idleLock,lockApp,continueAccount,leaveProfile,chart,dashboard,goalsPage,view,money,toggleValueVisibility,renderRoute};`, context);
+  vm.runInContext(`${source}\nglobalThis.api={client,idleLock,lockApp,continueAccount,leaveProfile,chart,dashboard,goalsPage,view,money,toggleValueVisibility,renderRoute,canReloadForUpdate};`, context);
   await new Promise(resolve => setImmediate(resolve));
-  return { node, api: context.api, calls, profile, user, jump(ms) { time += ms; },
+  return { node, api: context.api, calls, transitions, navigations, reloads, window, location, profile, user, jump(ms) { time += ms; },
     async enter() {
       node('auth-email').value = user.email; node('auth-password').value = 'Same-registration-password';
       await node('auth-form').emit('submit');
@@ -136,7 +145,7 @@ test('goals render empty legacy profiles and real progress with escaped names an
 });
 
 test('eye toggle masks money, chart details and goal percentages without changing or sending financial data', async () => {
-  const preferences = new Map();
+  const preferences = new Map([['aurora.hide-values', 'false']]);
   const f = await screenFixture({ restored: true, preferences });
   f.api.view.month = '2026-10';
   const profile = f.api.client.profile;
@@ -172,8 +181,20 @@ test('visibility survives reload, accepts only a boolean preference and works wi
   const reload = await screenFixture({ restored: true, preferences });
   assert.match(reload.api.money(900), /9,00/);
   const blocked = await screenFixture({ restored: true, blockedPreferences: true });
-  blocked.api.toggleValueVisibility();
   assert.equal(blocked.api.money(900), 'R$ ••••');
+  blocked.api.toggleValueVisibility();
+  assert.match(blocked.api.money(900), /9,00/);
+});
+
+test('values start hidden without a saved choice or with an invalid preference', async () => {
+  for (const preferences of [new Map(), new Map([['aurora.hide-values', 'invalid']])]) {
+    const f = await screenFixture({ restored: true, preferences });
+    assert.equal(f.api.money(12345), 'R$ ••••');
+    assert.match(f.api.dashboard(), /Mostrar valores/);
+    f.api.toggleValueVisibility();
+    assert.match(f.api.money(12345), /123,45/);
+    assert.equal(preferences.get('aurora.hide-values'), 'false');
+  }
 });
 
 test('toggling visibility preserves the existing profile form and unsaved edits', async () => {
@@ -228,6 +249,110 @@ test('an existing valid session opens summary directly without showing setup', a
   assert.equal(f.node('welcome-details').hidden, true);
 });
 
+test('forgot password validates email and shows the same recovery confirmation without opening private screens', async () => {
+  const f = await screenFixture();
+  await f.node('auth-forgot').emit('click');
+  assert.equal(f.node('welcome-forgot').hidden, false);
+  f.node('forgot-email').value = 'invalid';
+  await f.node('forgot-form').emit('submit');
+  assert.equal(f.node('forgot-error').hidden, false);
+  assert.equal(f.calls.some(call => call.url.endsWith('/request-password-reset')), false);
+  f.node('forgot-email').value = ' Ana@Example.Test ';
+  await f.node('forgot-form').emit('submit');
+  assert.equal(f.node('forgot-success').hidden, false);
+  const request = f.calls.find(call => call.url.endsWith('/request-password-reset'));
+  assert.deepEqual(JSON.parse(request.options.body), { email: 'ana@example.test' });
+  assert.equal(f.node('app-shell').hidden, true);
+  await f.node('forgot-back').emit('click');
+  assert.equal(f.node('welcome-auth').hidden, false);
+});
+
+test('reset link clears its URL, skips saved sessions, confirms passwords and returns to login without changing profile data', async () => {
+  const token = 'x'.repeat(24);
+  const f = await screenFixture({ restored: true, hash: '#redefinir=' + token });
+  assert.equal(f.node('welcome-reset').hidden, false);
+  assert.equal(f.api.canReloadForUpdate(), false);
+  assert.equal(f.api.client.user, null);
+  assert.equal(f.calls.some(call => call.url.endsWith('/auth/get-session')), false);
+  assert.ok(f.navigations.length > 0);
+  assert.ok(f.navigations.every(path => !path.includes(token)));
+  f.node('reset-password').value = 'New-registration-password';
+  f.node('reset-confirm').value = 'Mismatch';
+  await f.node('reset-form').emit('submit');
+  assert.equal(f.node('reset-error').hidden, false);
+  assert.equal(f.calls.some(call => call.url.endsWith('/reset-password')), false);
+  f.node('reset-confirm').value = 'New-registration-password';
+  await f.node('reset-form').emit('submit');
+  assert.equal(f.node('welcome-auth').hidden, false);
+  assert.equal(f.node('auth-notice').hidden, false);
+  assert.equal(f.api.client.profile, null);
+  const request = f.calls.find(call => call.url.endsWith('/reset-password'));
+  assert.deepEqual(JSON.parse(request.options.body), { token, newPassword: 'New-registration-password' });
+  assert.equal(f.calls.some(call => call.url.endsWith('/profiles')), false);
+});
+
+test('malformed reset links cannot submit and allow requesting another link', async () => {
+  const f = await screenFixture({ hash: '#redefinir=invalid' });
+  assert.equal(f.node('reset-submit').disabled, true);
+  assert.equal(f.node('reset-error').hidden, false);
+  await f.node('reset-request-new').emit('click');
+  assert.equal(f.node('welcome-forgot').hidden, false);
+});
+
+test('a recovery link opened in the current tab reloads into the reset flow while unrelated fragments do not', async () => {
+  const f = await screenFixture();
+  f.location.hash = '#other';
+  await f.window.emit('hashchange');
+  assert.equal(f.reloads.length, 0);
+  f.location.hash = '#redefinir=' + 'a'.repeat(24);
+  await f.window.emit('hashchange');
+  assert.equal(f.reloads.length, 1);
+});
+
+test('item entrance runs after login, without animating the login form or repeating on data refresh', async () => {
+  const f = await screenFixture();
+  assert.equal(f.transitions.some(transition => transition.enterSelector), false);
+  await f.enter();
+  const entrances = f.transitions.filter(transition => transition.enterSelector);
+  assert.equal(entrances.length, 1);
+  assert.equal(entrances[0].target, 'app-shell');
+  assert.match(entrances[0].enterSelector, /overview-grid/);
+  f.api.renderRoute();
+  assert.equal(f.transitions.filter(transition => transition.enterSelector).length, 1);
+});
+
+test('opening keeps account screens hidden until the reveal finishes, then restores the existing profile', async () => {
+  let finish;
+  const opening = new Promise(resolve => { finish = resolve; });
+  const f = await screenFixture({ restored: true, opening });
+  assert.equal(f.node('welcome-transition').hidden, false);
+  assert.equal(f.node('welcome-screen').hidden, true);
+  assert.equal(f.node('app-shell').hidden, true);
+  assert.equal(f.api.canReloadForUpdate(), false);
+  assert.ok(f.calls.some(call => call.url.endsWith('/auth/get-session')));
+  finish();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.node('welcome-transition').hidden, true);
+  assert.equal(f.node('welcome-screen').hidden, true);
+  assert.equal(f.node('app-shell').hidden, false);
+  assert.deepEqual(f.api.client.profile, f.profile);
+  assert.equal(f.calls.some(call => call.url.endsWith('/profiles')), false);
+});
+
+test('opening releases login after connection failure instead of covering the error indefinitely', async () => {
+  let finish;
+  const opening = new Promise(resolve => { finish = resolve; });
+  const f = await screenFixture({ opening, sessionError: true });
+  assert.equal(f.node('welcome-transition').hidden, false);
+  finish();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.node('welcome-transition').hidden, true);
+  assert.equal(f.node('welcome-screen').hidden, false);
+  assert.equal(f.node('auth-error').hidden, false);
+  assert.equal(f.node('auth-submit').disabled, false);
+  assert.equal(f.node('app-shell').hidden, true);
+});
+
 test('inactivity hides financial screens and pending dialogs; wrong password stays locked and the original password restores summary', async () => {
   const f = await screenFixture(); await f.enter();
   assert.equal(f.node('app-shell').hidden, false); assert.ok(f.node('main-content').innerHTML.includes('Ana'));
@@ -252,4 +377,24 @@ test('locking during the initial name and salary step safely clears the unfinish
   f.jump(IDLE_TIMEOUT_MS); f.api.idleLock.check();
   assert.equal(f.node('welcome-locked').hidden, false); assert.equal(f.api.client.user, null);
   assert.equal(f.node('app-shell').hidden, true);
+});
+
+test('PWA updates cannot reload profile drafts, open dialogs, setup, login or writes in progress', async () => {
+  const f = await screenFixture({ restored: true });
+  assert.equal(f.api.canReloadForUpdate(), true);
+  f.node('modal').open = true;
+  assert.equal(f.api.canReloadForUpdate(), false);
+  f.node('modal').open = false;
+  f.api.client.status = 'saving';
+  assert.equal(f.api.canReloadForUpdate(), false);
+  f.api.client.status = 'saved';
+  await f.node('main-content').emit('input', { target: { id: 'profile-name', closest: () => true } });
+  assert.equal(f.api.canReloadForUpdate(), false);
+  const login = await screenFixture();
+  assert.equal(login.api.canReloadForUpdate(), true);
+  login.node('auth-email').value = 'draft@example.test';
+  assert.equal(login.api.canReloadForUpdate(), false);
+  const setup = await screenFixture({ restored: true, hasProfile: false });
+  setup.node('welcome-salary').value = '1234,00';
+  assert.equal(setup.api.canReloadForUpdate(), false);
 });

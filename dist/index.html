@@ -2,7 +2,7 @@
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0b0c0b" />
     <meta
       name="description"
@@ -10,20 +10,26 @@
     />
     <title>Aurora Finance App — Controle financeiro</title>
     <meta name="application-name" content="Aurora Finance App" />
-    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Aurora" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./assets/icons/apple-touch-icon.png" />
+    <link rel="icon" href="./assets/icons/icon-192.png" type="image/png" sizes="192x192" />
     <link rel="stylesheet" href="./styles.css" />
     <link rel="stylesheet" href="./welcome-wallpaper.css" />
     <link rel="stylesheet" href="./auth.css" />
     <link rel="stylesheet" href="./finance-pages.css" />
     <link rel="stylesheet" href="./dashboard.css" />
     <link rel="stylesheet" href="./goals.css" />
+    <link rel="stylesheet" href="./pwa.css" />
     <script src="./app.mjs" type="module"></script>
   </head>
   <body data-theme="dark">
     <section id="welcome-screen" class="welcome-screen auth-screen" aria-labelledby="auth-title">
       <header class="auth-header">
         <div class="auth-brand" aria-label="Aurora Finance App">
-          <span class="auth-brand-icon" data-icon="wallet" aria-hidden="true"></span>
+          <span class="auth-brand-icon" aria-hidden="true"><img src="./assets/icons/icon-192.png" alt="" width="44" height="44" /></span>
           <span><strong>Aurora</strong><small>FINANCE APP</small></span>
         </div>
         <span class="auth-header-note"><span data-icon="person" aria-hidden="true"></span> Seu espaço financeiro</span>
@@ -69,7 +75,9 @@
             <label id="auth-confirm-field" class="field" for="auth-confirm" hidden>Confirmar senha
               <input id="auth-confirm" name="confirmPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="Digite a senha novamente" disabled />
             </label>
+            <button id="auth-forgot" class="text-button auth-forgot" type="button">Esqueceu a senha?</button>
             <p id="auth-error" class="error-message" role="alert" hidden></p>
+            <p id="auth-notice" class="input-help" role="status" hidden></p>
             <button id="auth-submit" class="primary-button" type="submit" disabled>Entrar <span data-icon="arrow" aria-hidden="true"></span></button>
           </form>
           <div class="auth-switch" role="group" aria-label="Acessar ou criar conta">
@@ -79,6 +87,38 @@
           </div>
           <p id="auth-context" class="welcome-footer">Suas informações acompanham você em qualquer aparelho.</p>
           <p class="auth-security"><span data-icon="check" aria-hidden="true"></span> Acesso pessoal. Dados protegidos.</p>
+        </div>
+        <div id="welcome-forgot" hidden>
+          <p class="welcome-step-label">RECUPERAR ACESSO</p>
+          <h1 id="forgot-title" class="setup-title auth-title" tabindex="-1">Esqueceu a senha?</h1>
+          <p class="welcome-subtitle">Informe o e-mail da sua conta para receber um link de recuperação.</p>
+          <form id="forgot-form" class="welcome-form auth-form">
+            <label class="field" for="forgot-email">E-mail da conta
+              <input id="forgot-email" name="email" type="email" maxlength="254" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" required />
+            </label>
+            <p id="forgot-error" class="error-message" role="alert" hidden></p>
+            <p id="forgot-success" class="input-help" role="status" hidden>Se este e-mail estiver cadastrado, você receberá um link válido por 15 minutos. Confira também a pasta de spam.</p>
+            <button id="forgot-submit" class="primary-button" type="submit">Enviar link de recuperação</button>
+          </form>
+          <button id="forgot-back" class="text-button" type="button">Voltar para entrar</button>
+        </div>
+        <div id="welcome-reset" hidden>
+          <p class="welcome-step-label">RECUPERAR ACESSO</p>
+          <h1 id="reset-title" class="setup-title auth-title" tabindex="-1">Nova senha</h1>
+          <p class="welcome-subtitle">Escolha uma senha com pelo menos 8 caracteres.</p>
+          <form id="reset-form" class="welcome-form auth-form">
+            <label class="field" for="reset-password">Nova senha
+              <input id="reset-password" name="newPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="reset-help" required />
+            </label>
+            <label class="field" for="reset-confirm">Confirmar nova senha
+              <input id="reset-confirm" name="confirmPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" required />
+            </label>
+            <p id="reset-help" class="input-help">A troca encerrará os acessos anteriores. Entre novamente com a nova senha.</p>
+            <p id="reset-error" class="error-message" role="alert" hidden></p>
+            <button id="reset-submit" class="primary-button" type="submit">Salvar nova senha</button>
+          </form>
+          <button id="reset-request-new" class="text-button" type="button">Solicitar outro link</button>
+          <button id="reset-back" class="text-button" type="button">Voltar para entrar</button>
         </div>
         <div id="welcome-locked" hidden>
           <span class="welcome-icon" data-icon="wallet" aria-hidden="true"></span>
@@ -217,17 +257,10 @@
       aria-labelledby="loader-status"
       hidden
     >
-      <div class="welcome-wallpaper" aria-hidden="true"></div>
       <div class="transition-copy">
-        <div class="wrapper summary-loader" aria-hidden="true">
-          <div class="circle"></div>
-          <div class="circle"></div>
-          <div class="circle"></div>
-          <div class="shadow"></div>
-          <div class="shadow"></div>
-          <div class="shadow"></div>
-        </div>
-        <p id="loader-status" class="sr-only" role="status" tabindex="-1">Preparando seu resumo…</p>
+        <div class="aurora-reveal" aria-hidden="true"><span>A</span><span>u</span><span>r</span><span>o</span><span>r</span><span>a</span></div>
+        <p class="aurora-loading-caption" aria-hidden="true">FINANCE APP</p>
+        <p id="loader-status" class="sr-only" role="status" tabindex="-1">Carregando Aurora…</p>
       </div>
     </section>
 
@@ -235,7 +268,7 @@
       <aside id="sidebar" class="sidebar" aria-label="Navegação principal">
         <a class="skip-link" href="#main-content">Pular para o conteúdo</a>
         <div class="brand">
-          <span class="brand-icon" data-icon="wallet" aria-hidden="true"></span>
+          <span class="brand-icon" aria-hidden="true"><img src="./assets/icons/icon-192.png" alt="" width="44" height="44" /></span>
           <span class="brand-name">Aurora Finance App</span>
         </div>
         <nav class="nav-links" aria-label="Abas do seu perfil">
@@ -301,6 +334,13 @@
 
     <dialog id="modal" class="modal" aria-labelledby="modal-title"></dialog>
     <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="false"></div>
+    <section id="pwa-update" class="pwa-update" aria-label="Atualização do Aurora" hidden>
+      <p role="status">Nova versão disponível.</p>
+      <div>
+        <button id="pwa-update-now" class="primary-button" type="button">Atualizar</button>
+        <button id="pwa-update-later" class="secondary-button" type="button">Depois</button>
+      </div>
+    </section>
     <input
       id="import-file"
       class="file-input-hidden"

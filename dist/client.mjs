@@ -94,7 +94,7 @@ function readUser(value) {
   }
   return { id: user.id, email: user.email, name: user.name };
 }
-function accountInput({ name, email, password } = {}, signingUp = false) {
+function emailInput(email) {
   const cleanEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
   if (
     !/^[^\s@\u0000-\u001f\u007f]+@[^\s@\u0000-\u001f\u007f]+\.[^\s@\u0000-\u001f\u007f]+$/.test(
@@ -103,6 +103,10 @@ function accountInput({ name, email, password } = {}, signingUp = false) {
     cleanEmail.length > 254
   )
     throw new ApiError("Informe um e-mail válido.", { status: 400 });
+  return cleanEmail;
+}
+function accountInput({ name, email, password } = {}, signingUp = false) {
+  const cleanEmail = emailInput(email);
   if (typeof password !== "string" || password.length < 8 || password.length > 128)
     throw new ApiError("A senha deve ter entre 8 e 128 caracteres.", { status: 400 });
   if (!signingUp) return { email: cleanEmail, password };
@@ -111,6 +115,9 @@ function accountInput({ name, email, password } = {}, signingUp = false) {
 function authenticationError(result, status) {
   const code = result?.code ?? result?.error?.code;
   if (status === 429) return "Muitas tentativas. Aguarde um pouco antes de tentar novamente.";
+  if (status === 503 || code === "RESET_PASSWORD_DISABLED")
+    return "A recuperação de senha está temporariamente indisponível. Tente novamente mais tarde.";
+  if (code === "INVALID_TOKEN") return "Este link é inválido, expirou ou já foi usado. Solicite um novo link.";
   if (
     [
       "USER_ALREADY_EXISTS",
@@ -129,6 +136,13 @@ function authenticationError(result, status) {
   if (["PASSWORD_TOO_SHORT", "PASSWORD_TOO_LONG"].includes(code))
     return "A senha deve ter entre 8 e 128 caracteres.";
   return "Não foi possível concluir o acesso à sua conta. Tente novamente.";
+}
+
+/** Reset links use a fragment so the token never enters navigation or referrer URLs. */
+export function parseResetToken(hash) {
+  const parameters = new URLSearchParams(String(hash ?? "").replace(/^#/, ""));
+  const token = parameters.get("redefinir");
+  return parameters.size === 1 && typeof token === "string" && /^[A-Za-z0-9_-]{24,128}$/.test(token) ? token : null;
 }
 
 /** Sessions use HttpOnly cookies; credentials and financial records are never written to browser storage. */
@@ -350,6 +364,24 @@ export class FinanceClient extends EventTarget {
       const account = await this._loadAccount(user, epoch);
       this.idleRemainingMs = Math.max(0, IDLE_TIMEOUT_MS - (this._now() - requestedAt));
       return account;
+    });
+  }
+  async requestPasswordReset(email) {
+    const result = await this._request("/auth/request-password-reset", {
+      method: "POST", body: { email: emailInput(email) },
+    });
+    if (result?.status !== true) throw new ApiError("Não foi possível solicitar a recuperação. Tente novamente.", { status: 502 });
+  }
+  async resetPassword(token, newPassword) {
+    if (typeof token !== "string" || !/^[A-Za-z0-9_-]{24,128}$/.test(token))
+      throw new ApiError("Este link é inválido. Solicite um novo link.", { status: 400 });
+    if (typeof newPassword !== "string" || newPassword.length < 8 || newPassword.length > 128)
+      throw new ApiError("A senha deve ter entre 8 e 128 caracteres.", { status: 400 });
+    return this._sessionTask(async epoch => {
+      const result = await this._request("/auth/reset-password", { method: "POST", body: { token, newPassword } });
+      this._assertSession(epoch);
+      if (result?.status !== true) throw new ApiError("Não foi possível redefinir a senha. Tente novamente.", { status: 502 });
+      this._setStatus("idle");
     });
   }
   async signIn(input) {

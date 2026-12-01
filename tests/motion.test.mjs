@@ -32,11 +32,13 @@ class Screen extends TrackedTarget {
     this.animations = [];
   }
 
-  animate() {
+  animate(frames, options) {
     this.log.push(`${this.name}:animate`);
     let resolve, reject;
     const finished = new Promise((yes, no) => { resolve = yes; reject = no; });
     const animation = {
+      frames,
+      options,
       finished,
       cancelCount: 0,
       finish: resolve,
@@ -238,7 +240,7 @@ test('a failing commit rejects and cleans up animation locks', async t => {
 });
 
 
-test('reduced motion keeps navigation instant while preserving the three-second loader', async t => {
+test('reduced motion keeps navigation instant while preserving the 2.5-second loader', async t => {
   environment(t, { reduced: true });
   const timer = clock(t);
   const outgoing = new Screen('old');
@@ -253,7 +255,7 @@ test('reduced motion keeps navigation instant while preserving the three-second 
   assert.equal(incoming.inert, true);
   let resolved = false;
   const loading = waitForSummaryLoader().then(() => { resolved = true; });
-  timer.tick(2999);
+  timer.tick(2499);
   await settle();
   assert.equal(resolved, false);
   timer.tick(1);
@@ -262,14 +264,14 @@ test('reduced motion keeps navigation instant while preserving the three-second 
   assert.equal(timer.pending, 0);
 });
 
-test('summary stays gated for exactly three seconds, with no keyboard skip listener', async t => {
+test('summary stays gated for exactly 2.5 seconds, with no keyboard skip listener', async t => {
   const document = environment(t);
   const timer = clock(t);
   let resolutions = 0;
   const loading = waitForSummaryLoader().then(() => { resolutions += 1; });
-  assert.equal(SUMMARY_LOADER_DURATION, 3000);
+  assert.equal(SUMMARY_LOADER_DURATION, 2500);
   assert.equal(document.listenerCount('keydown'), 0);
-  timer.tick(2999);
+  timer.tick(2499);
   await settle();
   assert.equal(resolutions, 0);
   timer.tick(1);
@@ -288,7 +290,7 @@ test('separate visits each receive a full loader interval', async t => {
   const first = waitForSummaryLoader().then(() => finished.push('first'));
   timer.tick(1000);
   const second = waitForSummaryLoader().then(() => finished.push('second'));
-  timer.tick(2000);
+  timer.tick(1500);
   await first;
   assert.deepEqual(finished, ['first']);
   assert.equal(timer.pending, 1);
@@ -299,4 +301,52 @@ test('separate visits each receive a full loader interval', async t => {
   await second;
   assert.deepEqual(finished, ['first', 'second']);
   assert.equal(timer.pending, 0);
+});
+
+test('account entry reveals items in sequence and unlocks only after every item finishes', async t => {
+  environment(t);
+  const screen = new Screen('account');
+  const items = [new Screen('menu'), new Screen('heading'), new Screen('card')];
+  screen.querySelectorAll = selector => {
+    assert.equal(selector, '.entry-item');
+    return items;
+  };
+  const controller = createTransitionController();
+  const opening = controller.run(null, () => {}, () => screen, { enterSelector: '.entry-item' });
+  await settle();
+  assert.equal(screen.inert, true);
+  assert.equal(screen.animations.length, 0);
+  assert.deepEqual(items.map(item => item.animations[0].options.delay), [0, 45, 90]);
+  for (const item of items) {
+    assert.equal(item.animations[0].options.duration, 500);
+    assert.equal(item.animations[0].frames[0].opacity, 0);
+    assert.equal(item.animations[0].frames.at(-1).opacity, 1);
+  }
+  items[0].animations[0].finish(); items[1].animations[0].finish();
+  await settle(); assert.equal(controller.active, true);
+  items[2].animations[0].finish();
+  assert.equal(await opening, true);
+  assert.equal(screen.inert, false);
+  assert.ok(items.every(item => item.animations[0].cancelCount === 1));
+});
+
+test('cancelling account entry removes all item animations without leaving the screen locked', async t => {
+  environment(t);
+  const screen = new Screen('account'), items = [new Screen('menu'), new Screen('card')];
+  screen.querySelectorAll = () => items;
+  const controller = createTransitionController();
+  const opening = controller.run(null, () => {}, () => screen, { enterSelector: '.entry-item' });
+  await settle(); controller.cancel();
+  assert.equal(await opening, false);
+  assert.equal(screen.inert, false);
+  assert.ok(items.every(item => item.animations[0].cancelCount === 1));
+});
+
+test('reduced motion reveals account items immediately without animation', async t => {
+  environment(t, { reduced: true });
+  const screen = new Screen('account'), item = new Screen('card');
+  screen.querySelectorAll = () => [item];
+  const controller = createTransitionController();
+  assert.equal(await controller.run(null, () => {}, () => screen, { enterSelector: '.entry-item' }), true);
+  assert.equal(item.animations.length, 0); assert.equal(screen.inert, false);
 });

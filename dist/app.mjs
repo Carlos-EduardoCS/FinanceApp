@@ -1,19 +1,27 @@
 import * as M from "./model.mjs";
-import { FinanceClient, parseAccessToken } from "./client.mjs";
+import { FinanceClient, parseAccessToken, parseResetToken } from "./client.mjs";
 import { icon, hydrateIcons } from "./icons.mjs";
 import { createTransitionController, waitForSummaryLoader } from "./motion.mjs";
 import { enhanceFields } from "./fields.mjs";
 import { IdleLockController, IDLE_TIMEOUT_MS } from "./idle.mjs";
+import { initializePWA } from "./pwa.mjs";
 
 const $ = (id) => document.getElementById(id);
+const resetLinkRequested = location.hash.startsWith("#redefinir");
+let passwordResetToken = resetLinkRequested ? parseResetToken(location.hash) : null;
+if (resetLinkRequested) history.replaceState(null, "", location.pathname + location.search);
+// A reset link opened in this tab may otherwise be treated as fragment-only navigation.
+window.addEventListener("hashchange", () => {
+  if (location.hash.startsWith("#redefinir")) location.reload();
+});
 const esc = (value) =>
   String(value ?? "").replace(
     /[&<>"']/g,
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
   );
-let valuesHidden = false;
+let valuesHidden = true;
 try {
-  valuesHidden = globalThis.localStorage?.getItem("aurora.hide-values") === "true";
+  valuesHidden = globalThis.localStorage?.getItem("aurora.hide-values") !== "false";
 } catch {
   /* Hiding values still works when browser preferences cannot be saved. */
 }
@@ -94,6 +102,7 @@ const main = $("main-content"),
   modal = $("modal");
 const pageMotion = createTransitionController(),
   welcomeMotion = createTransitionController();
+const appEntrySelector = ".brand, .nav-links, .sidebar-bottom, .page-header, .overview-grid > .card, .mobile-menu";
 let lockAccount = null,
   activityChannel = null;
 const idleLock = new IdleLockController({
@@ -508,6 +517,7 @@ function profilePage() {
       "export-backup",
       "Exportar backup",
     ) +
+    `<details class="card pwa-install"><summary>Instalar o Aurora no seu aparelho</summary><p>Abra suas finanças pela tela inicial, em uma janela própria.</p><ul><li><strong>iPhone (Safari):</strong> toque em Compartilhar, depois em Adicionar à Tela de Início. Ative Abrir como App, se essa opção aparecer, e confirme Adicionar.</li><li><strong>Android ou computador (Chrome/Edge):</strong> no menu do navegador, escolha Instalar aplicativo ou Adicionar à tela inicial.</li></ul><p>É necessário estar conectado à internet para entrar, consultar ou salvar seus dados. As atualizações chegam pelo mesmo endereço do Aurora.</p></details>` +
     `<div class="profile-grid"><section class="card profile-card"><div class="card-header"><h2 class="card-title">${icon("person")} Dados pessoais</h2></div><div class="profile-intro"><span id="profile-avatar-preview">${avatar(p, "preview-avatar")}</span><div><strong>${esc(p.name)}</strong><p>Perfil pessoal</p><button class="secondary-button" data-action="choose-avatar">Alterar foto</button><button class="text-button" data-action="remove-avatar">Remover foto</button></div></div><form id="profile-form" class="profile-fields" data-salary="${M.getDefaultSalary(p)}"><label class="field">Nome completo<input name="name" id="profile-name" value="${esc(p.name)}" maxlength="80" autocomplete="name" required></label><label class="field">Nome para a saudação<input name="displayName" id="profile-display-name" value="${esc(p.displayName)}" maxlength="80" required><small class="input-help">É assim que seu nome aparecerá no início.</small></label><label class="field">Salário padrão (R$)<input name="salary" id="profile-salary" type="text" inputmode="decimal" maxlength="18" autocomplete="off" value="${(M.getDefaultSalary(p) / 100).toFixed(2).replace(".", ",")}" aria-describedby="profile-salary-help" required><small id="profile-salary-help" class="input-help">Corrige o salário deste mês sem duplicar entradas. Meses anteriores permanecem iguais. Use 0 se não houver salário.</small></label><label class="field">E-mail da conta<input type="email" value="${esc(client.user?.email || "")}" autocomplete="off" readonly aria-readonly="true"><small class="input-help">Use este e-mail e sua senha para acessar em qualquer aparelho.</small></label><label class="field">Aparência<select name="theme" id="profile-theme">${option("dark", "Escuro · grafite e lima", p.theme)}${option("light", "Claro · branco e oliva", p.theme)}</select></label><p class="error-message" id="profile-error" role="alert" hidden></p><div class="form-actions"><button class="primary-button" type="submit">${icon("check")} Salvar alterações</button></div></form></section><section class="card preferences"><div class="card-header"><h2 class="card-title">${icon("sun")} Preferências</h2></div><label class="field">Moeda<input value="Real brasileiro (R$)" readonly aria-readonly="true"></label><label class="field">Idioma<input value="Português (Brasil)" readonly aria-readonly="true"></label><div class="notice">${icon("clock")} <div><strong>Saudação automática</strong><p>Bom dia, boa tarde ou boa noite, conforme o horário do seu dispositivo.</p></div></div><div class="account-session"><p class="input-help">Suas informações ficam salvas na sua conta. Ao voltar, você vai direto para o resumo.</p><button class="secondary-button" data-action="leave">${icon("exit")} Sair da conta</button></div></section><section class="card sync-card full-width"><div class="card-header"><h2 class="card-title">${icon("download")} Seus dados</h2></div><p>Suas alterações são sincronizadas automaticamente. Você também pode guardar uma cópia das suas finanças.</p><div class="backup-actions"><button class="secondary-button" data-action="export-backup">${icon("download")} Exportar backup</button><button class="secondary-button" data-action="import-backup">${icon("upload")} Restaurar backup</button><button class="text-button" data-action="refresh">${icon("refresh")} Atualizar agora</button></div><small class="input-help">O backup guarda movimentações, categorias, contas recorrentes e metas com seus aportes. Restaurar um arquivo substitui esses dados na sua conta após sua confirmação.</small></section></div><input id="avatar-file" class="file-input-hidden" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Escolher foto do perfil" hidden>`
   );
 }
@@ -920,6 +930,9 @@ async function chooseAvatar(file) {
   );
 }
 function showSignedOut() {
+  passwordResetToken = null;
+  $("reset-form").reset();
+  $("forgot-form").reset();
   idleLock.stop();
   $("lock-form").reset();
   $("lock-error").hidden = true;
@@ -1287,12 +1300,16 @@ function showWelcomeStep(step, animate = true) {
       details: "welcome-details",
       legacy: "welcome-legacy",
       locked: "welcome-locked",
+      forgot: "welcome-forgot",
+      reset: "welcome-reset",
     },
     titles = {
       auth: "auth-title",
       details: "details-title",
       legacy: "legacy-title",
       locked: "lock-title",
+      forgot: "forgot-title",
+      reset: "reset-title",
     };
   const target = $(screens[step]),
     outgoing = $(screens[welcomeStep]);
@@ -1322,6 +1339,8 @@ function showWelcomeStep(step, animate = true) {
 function setAuthMode(mode) {
   authMode = mode;
   const signup = mode === "signup";
+  $("auth-forgot").hidden = signup;
+  $("auth-notice").hidden = true;
   $("auth-password").type = "password";
   $("auth-show-password").textContent = "Mostrar";
   $("auth-show-password").setAttribute("aria-pressed", "false");
@@ -1357,6 +1376,80 @@ function prepareSetup() {
   $("welcome-error").hidden = true;
   return showWelcomeStep("details");
 }
+
+async function openPasswordRecovery() {
+  if (initializing) return;
+  passwordResetToken = null;
+  $("auth-password").value = "";
+  $("auth-confirm").value = "";
+  $("reset-form").reset();
+  $("forgot-email").value = $("auth-email").value;
+  $("forgot-error").hidden = true;
+  $("forgot-success").hidden = true;
+  await showWelcomeStep("forgot");
+}
+$("auth-forgot").addEventListener("click", openPasswordRecovery);
+$("reset-request-new").addEventListener("click", openPasswordRecovery);
+for (const id of ["forgot-back", "reset-back"]) $(id).addEventListener("click", () => {
+  passwordResetToken = null;
+  $("reset-form").reset();
+  setAuthMode("signin");
+  showWelcomeStep("auth");
+});
+$("forgot-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (initializing) return;
+  const epoch = authEpoch, form = $("forgot-form"), button = $("forgot-submit");
+  if (button.disabled) return;
+  const email = $("forgot-email").value;
+  button.disabled = true;
+  button.textContent = "Enviando…";
+  form.setAttribute("aria-busy", "true");
+  $("forgot-error").hidden = true;
+  $("forgot-success").hidden = true;
+  try {
+    await client.requestPasswordReset(email);
+    if (epoch === authEpoch && welcomeStep === "forgot") $("forgot-success").hidden = false;
+  } catch (error) {
+    if (epoch === authEpoch && welcomeStep === "forgot") showWelcomeError(error.message, "forgot-error");
+  } finally {
+    button.disabled = false;
+    button.textContent = "Enviar link de recuperação";
+    form.removeAttribute("aria-busy");
+  }
+});
+$("reset-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (initializing || $("reset-submit").disabled) return;
+  $("reset-error").hidden = true;
+  const password = $("reset-password").value;
+  if (password !== $("reset-confirm").value) {
+    showWelcomeError("As senhas precisam ser iguais.", "reset-error");
+    $("reset-confirm").focus();
+    return;
+  }
+  const epoch = authEpoch, form = $("reset-form"), button = $("reset-submit");
+  const controls = [...$("welcome-reset").querySelectorAll("input,button")];
+  controls.forEach(control => control.disabled = true);
+  button.disabled = true;
+  button.textContent = "Salvando…";
+  form.setAttribute("aria-busy", "true");
+  try {
+    await client.resetPassword(passwordResetToken, password);
+    if (epoch !== authEpoch || welcomeStep !== "reset") return;
+    showSignedOut();
+    $("auth-notice").textContent = "Senha alterada. Entre com sua nova senha.";
+    $("auth-notice").hidden = false;
+    $("auth-email").focus();
+  } catch (error) {
+    if (epoch === authEpoch && welcomeStep === "reset") showWelcomeError(error.message, "reset-error");
+  } finally {
+    controls.forEach(control => control.disabled = false);
+    button.disabled = !passwordResetToken;
+    button.textContent = "Salvar nova senha";
+    form.removeAttribute("aria-busy");
+  }
+});
 
 function renderLegacyProfiles() {
   $("legacy-profiles").innerHTML = legacyProfiles
@@ -1397,6 +1490,7 @@ async function openSummary() {
       setPage("resumo", false);
     },
     () => $("app-shell"),
+    { enterSelector: appEntrySelector },
   );
   if (!completed || epoch !== authEpoch) return;
   $("auth-password").value = "";
@@ -1432,6 +1526,7 @@ async function openSummaryWithLoader() {
       setPage("resumo", false);
     },
     () => $("app-shell"),
+    { enterSelector: appEntrySelector },
   );
   if (completed && epoch === authEpoch) $("page-title")?.focus({ preventScroll: true });
 }
@@ -1632,7 +1727,17 @@ window.addEventListener("pageshow", () => idleLock.check());
 window.addEventListener("focus", () => idleLock.check());
 async function initialize() {
   $("welcome-screen").setAttribute("aria-busy", "true");
+  $("welcome-screen").hidden = true;
+  $("welcome-transition").hidden = false;
+  // Restore the account in parallel with the 2.5-second loading interval.
+  const opening = waitForSummaryLoader();
   try {
+    if (resetLinkRequested) {
+      showWelcomeStep("reset", false);
+      $("reset-submit").disabled = !passwordResetToken;
+      if (!passwordResetToken) showWelcomeError("Este link é inválido. Solicite um novo link.", "reset-error");
+      return;
+    }
     legacyProfiles = client.getLegacyProfiles();
     const hadAccessLink = location.hash.includes("perfil"),
       token = parseAccessToken(location.hash);
@@ -1647,6 +1752,7 @@ async function initialize() {
       return;
     }
     const session = await client.restoreSession();
+    await opening;
     if (session) {
       await continueAccount();
       return;
@@ -1664,12 +1770,34 @@ async function initialize() {
       "auth-error",
     );
   } finally {
+    await opening;
+    $("welcome-transition").hidden = true;
+    if ($("app-shell").hidden) $("welcome-screen").hidden = false;
     initializing = false;
     $("auth-submit").disabled = false;
     $("welcome-screen").removeAttribute("aria-busy");
   }
 }
 initialize().catch((error) => toast(error.message, "error"));
+function canReloadForUpdate() {
+  if (welcomeStep === "reset" && passwordResetToken) return false;
+  if (initializing || profileDirty || modal.open || client.status === "saving"
+    || pageMotion.active || welcomeMotion.active || !$("welcome-transition").hidden
+    || document.querySelector('form[aria-busy="true"]')) return false;
+  if (!$("welcome-screen").hidden) {
+    const fields = welcomeStep === "details" ? ["welcome-name", "welcome-salary"]
+      : welcomeStep === "locked" ? ["lock-password"]
+      : welcomeStep === "forgot" ? ["forgot-email"]
+      : welcomeStep === "reset" ? ["reset-password", "reset-confirm"]
+      : welcomeStep === "auth" ? ["auth-email", "auth-password", "auth-confirm"] : [];
+    if (fields.some(id => $(id).value)) return false;
+  }
+  return true;
+}
+initializePWA({
+  canReload: canReloadForUpdate,
+  notify: (message, type) => lockAccount ? showWelcomeError(message, "lock-error") : toast(message, type),
+});
 setInterval(async () => {
   if (
     !client.profile ||

@@ -1,4 +1,4 @@
-export const SUMMARY_LOADER_DURATION = 3000;
+export const SUMMARY_LOADER_DURATION = 2500;
 const lessMotion = () =>
   globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
@@ -20,10 +20,11 @@ export function createTransitionController() {
     locked.set(element, element.inert);
     element.inert = true;
   }
-  function animate(element, frames, duration) {
+  function animate(element, frames, duration, delay = 0) {
     if (!element?.animate || lessMotion()) return Promise.resolve();
     const animation = element.animate(frames, {
       duration,
+      delay,
       easing: "cubic-bezier(.2,.75,.2,1)",
       fill: "both",
     });
@@ -38,7 +39,7 @@ export function createTransitionController() {
       version += 1;
       release();
     },
-    async run(outgoing, commit, incoming, { direction = 1 } = {}) {
+    async run(outgoing, commit, incoming, { direction = 1, enterSelector = null } = {}) {
       this.cancel();
       const current = version;
       active = true;
@@ -56,14 +57,22 @@ export function createTransitionController() {
         commit();
         const target = incoming();
         lock(target);
-        await animate(
-          target,
-          [
-            { opacity: 0, transform: `translateY(${12 * direction}px)` },
+        const items = enterSelector ? [...(target?.querySelectorAll?.(enterSelector) ?? [])] : [];
+        if (items.length) {
+          await Promise.all(items.map((item, index) => animate(item, [
+            { opacity: 0, transform: "translateY(8px)" },
             { opacity: 1, transform: "translateY(0)" },
-          ],
-          280,
-        );
+          ], 500, index * 45)));
+        } else {
+          await animate(
+            target,
+            [
+              { opacity: 0, transform: `translateY(${12 * direction}px)` },
+              { opacity: 1, transform: "translateY(0)" },
+            ],
+            280,
+          );
+        }
         return current === version;
       } finally {
         if (current === version) release();

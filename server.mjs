@@ -7,6 +7,7 @@ import { createEmptyState, findOrCreateProfile, validateProfile, setDefaultSalar
 import { createProfileStore } from './storage/index.mjs';
 import { StorageUnavailableError } from './storage/errors.mjs';
 import { createAuthentication, sessionIdleRemaining } from './storage/auth.mjs';
+import { createGmailResetSender } from './storage/email.mjs';
 
 const PROJECT_DIR = dirname(fileURLToPath(import.meta.url));
 // A 12 MB backup still fits after the client wraps its profile and revision in JSON.
@@ -19,6 +20,7 @@ const MIME = {
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -163,7 +165,8 @@ export function createFinanceServer({
   store = createProfileStore({ dataDir, databaseURL, cloud }),
   authSecret = process.env.BETTER_AUTH_SECRET,
   authBaseURL = process.env.BETTER_AUTH_URL,
-  authentication = createAuthentication({ dataDir, databaseURL, cloud, secret: authSecret, baseURL: authBaseURL }),
+  resetPasswordSender = createGmailResetSender(),
+  authentication = createAuthentication({ dataDir, databaseURL, cloud, secret: authSecret, baseURL: authBaseURL, resetPasswordSender }),
 } = {}) {
   const staticPath = resolve(staticDir);
 
@@ -190,8 +193,20 @@ export function createFinanceServer({
         };
         if (url.pathname.startsWith('/api/auth/')) {
           const allowed = ['/api/auth/sign-up/email', '/api/auth/sign-in/email',
-            '/api/auth/sign-out', '/api/auth/get-session', '/api/auth/change-password', '/api/auth/ok'];
+            '/api/auth/sign-out', '/api/auth/get-session', '/api/auth/change-password', '/api/auth/ok',
+            '/api/auth/request-password-reset', '/api/auth/reset-password'];
           if (!allowed.includes(url.pathname)) throw new RequestError(404, 'Endereço não encontrado.');
+          if (['/api/auth/request-password-reset', '/api/auth/reset-password'].includes(url.pathname)) {
+            methodAllowed(request, response, ['POST']);
+            requireSameOrigin();
+            if (url.search) throw new RequestError(400, 'Esta ação não aceita parâmetros na URL.');
+            const body = await readJSON(request, 16_384);
+            objectWithFields(body, url.pathname.endsWith('/request-password-reset') ? ['email'] : ['token', 'newPassword']);
+            if (url.pathname.endsWith('/request-password-reset') && !authentication.passwordResetEnabled)
+              throw new RequestError(503, 'A recuperação de senha está temporariamente indisponível. Tente novamente mais tarde.');
+            // Better Auth's Node adapter accepts a parsed body after the stream is consumed.
+            request.body = body;
+          }
           if (url.pathname === '/api/auth/get-session') {
             methodAllowed(request, response, ['GET', 'HEAD']);
             const session = await authentication.session(request, origin);

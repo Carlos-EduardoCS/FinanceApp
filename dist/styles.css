@@ -429,7 +429,7 @@ body[data-theme="light"] .welcome-title {
   margin-top: 17px;
 }
 
-/* Three champagne-gold dots between the name form and the personal overview. */
+/* Aurora loading: Spell's Blur Reveal adapted to native CSS and shared theme colors. */
 .transition-screen {
   position: fixed;
   z-index: 80;
@@ -443,18 +443,8 @@ body[data-theme="light"] .welcome-title {
   padding: 46px 28px;
   overflow: auto;
   isolation: isolate;
-  background: var(--bg);
+  background: radial-gradient(ellipse at 50% 45%, var(--gold-soft), transparent 62%), var(--bg);
   color: var(--text);
-}
-.transition-screen > .ambient {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  background: radial-gradient(
-    ellipse 65% 76% at 50% 45%,
-    rgba(174, 143, 82, 0.075),
-    transparent 75%
-  );
 }
 .transition-copy {
   position: relative;
@@ -462,86 +452,35 @@ body[data-theme="light"] .welcome-title {
   text-align: center;
   padding: 24px 0;
 }
-.summary-loader.wrapper {
-  width: 200px;
-  height: 60px;
-  position: relative;
-  z-index: 1;
-  margin: 0 auto;
+.aurora-reveal {
+  display: flex;
+  justify-content: center;
+  color: var(--gold);
+  font-family: var(--font-display);
+  font-size: clamp(2.5rem, 14vw, 6rem);
+  font-weight: 650;
+  letter-spacing: -.045em;
+  line-height: 1.25;
 }
-.summary-loader .circle {
-  width: 20px;
-  height: 20px;
-  position: absolute;
-  top: 0;
-  border-radius: 50%;
-  background: linear-gradient(135deg, var(--gold-hover), var(--gold));
-  left: 15%;
-  transform-origin: 50%;
-  box-shadow: 0 0 14px var(--gold-soft);
-  animation: circle7124 0.5s alternate infinite ease;
+.aurora-reveal > span {
+  display: inline-block;
+  animation: aurora-blur-reveal 2s cubic-bezier(.4,0,.2,1) both;
 }
-.summary-loader .circle:nth-child(2) {
-  left: 45%;
-  animation-delay: 0.2s;
+.aurora-reveal > span:nth-child(2) { animation-delay: .1s; }
+.aurora-reveal > span:nth-child(3) { animation-delay: .2s; }
+.aurora-reveal > span:nth-child(4) { animation-delay: .3s; }
+.aurora-reveal > span:nth-child(5) { animation-delay: .4s; }
+.aurora-reveal > span:nth-child(6) { animation-delay: .5s; }
+.aurora-loading-caption {
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: .6875rem;
+  font-weight: 500;
+  letter-spacing: .35em;
 }
-.summary-loader .circle:nth-child(3) {
-  left: auto;
-  right: 15%;
-  animation-delay: 0.3s;
-}
-.summary-loader .shadow {
-  width: 20px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--gold);
-  opacity: 0.5;
-  position: absolute;
-  top: 62px;
-  transform-origin: 50%;
-  z-index: -1;
-  left: 15%;
-  filter: blur(1px);
-  animation: shadow046 0.5s alternate infinite ease;
-}
-.summary-loader .shadow:nth-child(5) {
-  left: 45%;
-  animation-delay: 0.2s;
-}
-.summary-loader .shadow:nth-child(6) {
-  left: auto;
-  right: 15%;
-  animation-delay: 0.3s;
-}
-@keyframes circle7124 {
-  0% {
-    top: 60px;
-    height: 5px;
-    border-radius: 50px 50px 25px 25px;
-    transform: scaleX(1.7);
-  }
-  40% {
-    height: 20px;
-    border-radius: 50%;
-    transform: scaleX(1);
-  }
-  100% {
-    top: 0;
-  }
-}
-@keyframes shadow046 {
-  0% {
-    transform: scaleX(1.5);
-    opacity: 0.5;
-  }
-  40% {
-    transform: scaleX(1);
-    opacity: 0.35;
-  }
-  100% {
-    transform: scaleX(0.2);
-    opacity: 0.2;
-  }
+@keyframes aurora-blur-reveal {
+  from { opacity: 0; filter: blur(12px); transform: translateY(10px); }
+  to { opacity: 1; filter: blur(0); transform: translateY(0); }
 }
 
 /* Shared controls and form fields. */
@@ -2892,13 +2831,6 @@ dialog form {
   .welcome-title {
     background-position: 45% 50%;
     filter: drop-shadow(0 0 11px rgba(218, 181, 105, 0.2));
-  }
-  .summary-loader .circle {
-    top: 24px;
-  }
-  .summary-loader .shadow {
-    opacity: 0.2;
-    transform: scaleX(0.7);
   }
 }
 

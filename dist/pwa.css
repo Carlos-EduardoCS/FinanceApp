@@ -1,0 +1,27 @@
+/* iOS standalone mode and landscape must leave system controls clear. */
+body { min-height: 100svh; }
+.auth-screen { padding-top: calc(112px + env(safe-area-inset-top)); padding-bottom: calc(70px + env(safe-area-inset-bottom)); }
+.auth-header { top: calc(34px + env(safe-area-inset-top)); left: calc(4.5vw + env(safe-area-inset-left)); right: calc(5.5vw + env(safe-area-inset-right)); }
+.main-content { padding-top: calc(var(--space-lg) + env(safe-area-inset-top)); padding-right: calc(var(--space-lg) + env(safe-area-inset-right)); padding-bottom: calc(var(--space-lg) + env(safe-area-inset-bottom)); }
+.sidebar { top: calc(var(--space-sm) + env(safe-area-inset-top)); bottom: calc(var(--space-sm) + env(safe-area-inset-bottom)); left: calc(var(--space-sm) + env(safe-area-inset-left)); }
+.toast-container { right: calc(24px + env(safe-area-inset-right)); bottom: calc(24px + env(safe-area-inset-bottom)); }
+.pwa-install { margin-bottom: var(--space-md); }
+.pwa-install summary { cursor: pointer; min-height: 44px; align-content: center; font-weight: 600; }
+.pwa-install p { color: var(--muted); line-height: 1.6; }
+.pwa-install li { margin-block: var(--space-xs); }
+.pwa-update { position: fixed; z-index: 101; bottom: calc(16px + env(safe-area-inset-bottom)); left: calc(16px + env(safe-area-inset-left)); max-width: calc(100vw - 32px - env(safe-area-inset-left) - env(safe-area-inset-right)); padding: var(--space-sm); background: var(--surface-raised); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-card); box-shadow: var(--shadow); }
+.pwa-update p { margin: 0 0 var(--space-xs); }
+.pwa-update > div { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+@media (min-width: 761px) and (max-height: 800px) {
+  .auth-screen { padding-top: calc(94px + env(safe-area-inset-top)); padding-bottom: calc(30px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 760px) {
+  .auth-screen { padding: calc(222px + env(safe-area-inset-top)) calc(27px + env(safe-area-inset-right)) calc(35px + env(safe-area-inset-bottom)) calc(27px + env(safe-area-inset-left)); }
+  .auth-header { top: calc(25px + env(safe-area-inset-top)); left: calc(27px + env(safe-area-inset-left)); right: calc(27px + env(safe-area-inset-right)); }
+  .main-content { padding: calc(76px + env(safe-area-inset-top)) calc(var(--space-sm) + env(safe-area-inset-right)) calc(var(--space-lg) + env(safe-area-inset-bottom)) calc(var(--space-sm) + env(safe-area-inset-left)); }
+  .mobile-menu { top: calc(var(--space-sm) + env(safe-area-inset-top)); left: calc(var(--space-sm) + env(safe-area-inset-left)); }
+  .sidebar { inset: 0 auto 0 0; padding-top: calc(var(--space-lg) + env(safe-area-inset-top)); padding-bottom: calc(var(--space-lg) + env(safe-area-inset-bottom)); padding-left: calc(var(--space-sm) + env(safe-area-inset-left)); }
+  /* Prevent Safari's focus zoom without disabling user zoom. */
+  input, select, textarea, .input-container > input, .input-container > select, .input-container > textarea, .auth-screen .auth-panel .auth-form .field .input-container > input { font-size: max(16px, 1em); }
+}
+@media print { .pwa-update, .pwa-install { display: none; } }

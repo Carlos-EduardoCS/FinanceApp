@@ -501,7 +501,7 @@ test('health, methods, malformed JSON and both declared/chunked body limits are 
   assert.equal(chunked.status, 413);
   const authOversized = await authRequest(url, 'sign-up/email', { name: 'a'.repeat(17_000), email: email(), password: PASSWORD });
   assert.equal(authOversized.status, 413);
-  assert.equal((await fetch(`${url}/api/auth/reset-password`)).status, 404);
+  assert.equal((await fetch(`${url}/api/auth/reset-password`)).status, 405);
 });
 
 test('valid financial payloads above the former 2.5 MB limit still synchronize locally', async t => {

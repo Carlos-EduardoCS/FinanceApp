@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { StorageUnavailableError, storageOperation } from './errors.mjs';
 import { IDLE_TIMEOUT_MS } from '../dist/idle.mjs';
+import { createGmailResetSender } from './email.mjs';
 
 export function sessionIdleRemaining(session, now = Date.now()) {
   if (!session?.session) return 0;
@@ -15,7 +16,7 @@ export function sessionIdleRemaining(session, now = Date.now()) {
 /** Better Auth owns password hashing, sessions, cookies and authentication rate limits. */
 export function createAuthentication({ dataDir, databaseURL = '', cloud = false,
   secret = process.env.BETTER_AUTH_SECRET, baseURL = process.env.BETTER_AUTH_URL,
-  rateLimit = true } = {}) {
+  rateLimit = true, resetPasswordSender = createGmailResetSender() } = {}) {
   let instance, database, pool, initializing;
   let closed = false;
   async function initialize(origin) {
@@ -61,16 +62,30 @@ export function createAuthentication({ dataDir, databaseURL = '', cloud = false,
         appName: 'Aurora Finance App', database, secret: authSecret, baseURL: configuredOrigin,
         basePath: '/api/auth', trustedOrigins: [new URL(configuredOrigin).origin],
         emailAndPassword: { enabled: true, requireEmailVerification: false,
-          autoSignIn: true, minPasswordLength: 8, maxPasswordLength: 128 },
+          autoSignIn: true, minPasswordLength: 8, maxPasswordLength: 128,
+          resetPasswordTokenExpiresIn: 15 * 60, revokeSessionsOnPasswordReset: true,
+          ...(resetPasswordSender ? { sendResetPassword: async ({ user, token }) => {
+            // Fragments do not enter HTTP access logs; the app submits the token only in JSON.
+            const link = new URL('/', configuredOrigin);
+            link.hash = `redefinir=${encodeURIComponent(token)}`;
+            try { await resetPasswordSender({ email: user.email, url: link.href }); }
+            catch {
+              // Delivery errors must not reveal which addresses have accounts.
+              console.error('[aurora-auth] Falha no envio da recuperação de senha.');
+            }
+          } } : {}),
+        },
         user: { modelName: 'finance_auth_user' },
         session: { modelName: 'finance_auth_session', expiresIn: IDLE_TIMEOUT_MS / 1000,
           updateAge: 0, cookieCache: { enabled: false } },
         account: { modelName: 'finance_auth_account' },
-        verification: { modelName: 'finance_auth_verification' },
+        verification: { modelName: 'finance_auth_verification', storeIdentifier: 'hashed' },
         rateLimit: { enabled: rateLimit, storage: 'database', modelName: 'finance_auth_rate_limit',
           window: 60, max: 100, customRules: {
             '/sign-in/email': { window: 60, max: 5 },
             '/sign-up/email': { window: 60, max: 5 },
+            '/request-password-reset': { window: 60, max: 3 },
+            '/reset-password': { window: 60, max: 5 },
           } },
         advanced: { cookiePrefix: 'finance', useSecureCookies: cloud,
           ipAddress: { ipAddressHeaders: ['x-real-ip'] } },
@@ -86,6 +101,7 @@ export function createAuthentication({ dataDir, databaseURL = '', cloud = false,
     return initializing;
   }
   return {
+    passwordResetEnabled: Boolean(resetPasswordSender),
     async handle(request, response, origin) {
       const { handler } = await initialize(origin);
       if (!cloud) request.headers['x-real-ip'] = request.socket.remoteAddress;

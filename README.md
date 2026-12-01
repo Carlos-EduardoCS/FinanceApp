@@ -32,7 +32,7 @@ Limites: 100 metas por perfil, 1.000 aportes por meta e os mesmos limites de val
 
 O botão de olho junto ao título de cada aba alterna entre mostrar e ocultar valores monetários e percentuais financeiros. Gráficos de atividade, saldo e categorias recebem um marcador “Valores ocultos”; barras de progresso e o indicador de renda utilizada também deixam de mostrar os dados enquanto a opção estiver ativa. Datas, nomes e contagens continuam legíveis.
 
-A preferência é um booleano local (`aurora.hide-values`) por navegador, mantido ao navegar e recarregar. Nenhum valor financeiro é guardado nessa preferência ou enviado ao servidor ao alterná-la. Navegadores com armazenamento bloqueado continuam permitindo a alternância durante a sessão.
+A preferência é um booleano local (`aurora.hide-values`) por navegador, mantido ao navegar e recarregar. Sem preferência salva, com um valor inválido ou com armazenamento bloqueado, os valores começam ocultos. Uma escolha explícita por mostrar continua sendo respeitada. Nenhum valor financeiro é guardado nessa preferência ou enviado ao servidor ao alterná-la. Navegadores com armazenamento bloqueado continuam permitindo a alternância durante a sessão.
 
 Campos de salário, valor e objetivo usam caracteres protegidos enquanto os valores estão ocultos. Alternar o olho no perfil preserva nome, salário e foto ainda não salvos. Cálculos, dados do perfil e arquivos de exportação continuam usando os valores reais; o recurso oferece privacidade visual, sem substituir o bloqueio por inatividade.
 
@@ -126,7 +126,7 @@ Os resultados e os fluxos conferidos desta entrega estão em [VERIFICACAO.md](VE
 ## Organização do código
 
 - `dist/index.html`, `dist/styles.css` e `dist/app.mjs`: telas, aparência e interação no navegador.
-- `dist/motion.mjs`: transições de telas e intervalo de três segundos do loader.
+- `dist/motion.mjs`: transições de telas e intervalo de 2,5 segundos do loader.
 - `dist/model.mjs`: validação e regras de categorias, movimentações, recorrências e backups.
 - `dist/client.mjs`: acesso por link pessoal e comunicação com o servidor.
 - `server.mjs`: servidor HTTP nativo, reconhecido pela Vercel.
@@ -137,3 +137,34 @@ Os resultados e os fluxos conferidos desta entrega estão em [VERIFICACAO.md](VE
 - `data/`: dados de uso, excluídos do controle de versão.
 
 No computador, o servidor aceita requisições de até 12,5 MB. Na Vercel, cada perfil precisa caber em aproximadamente 4 MB, incluindo seus lançamentos e foto. O cliente recebe esse limite e avisa antes de enviar alterações ou importar um backup grande demais. As chaves de acesso seguem em cabeçalhos de autorização; parâmetros na URL não concedem acesso pela API. Scripts são carregados do próprio projeto e as cores dos gráficos usam atributos de estilo permitidos pela política de conteúdo.
+
+## Recuperação de senha por Gmail
+
+O login inclui **Esqueceu a senha?**. O usuário informa seu e-mail, recebe um link de uso único válido por 15 minutos e escolhe uma nova senha com confirmação. A troca encerra as sessões antigas sem alterar salário, perfil, lançamentos ou metas. É necessário entrar novamente. O cadastro continua sem verificação de e-mail.
+
+O Gmail remetente precisa ter a verificação em duas etapas ativa e uma [senha de app do Google](https://myaccount.google.com/apppasswords). Não use a senha normal da conta. Na Vercel, abra o projeto **finance-app → Settings → Environment Variables** e adicione, no ambiente **Production**, com o tipo **Secret**:
+
+- `GMAIL_USER`: endereço Gmail que enviará os links.
+- `GMAIL_APP_PASSWORD`: senha de app de 16 letras; espaços entre os grupos podem ser mantidos.
+
+Depois de salvar essas variáveis, publique uma nova versão para ativar o envio. Para uso local, as mesmas variáveis podem ficar no arquivo privado `.env.local`. Não coloque credenciais em `dist/`, no Git ou em mensagens de chat. O projeto inclui Nodemailer para SMTP com TLS em `smtp.gmail.com:465`; nenhum segredo é enviado ao navegador.
+
+Sem remetente configurado, a recuperação informa indisponibilidade e não finge que enviou um link. Quando configurada, a confirmação é igual para e-mails cadastrados e desconhecidos. Falhas de entrega retornam essa mesma confirmação para proteger a privacidade; o servidor registra somente uma mensagem genérica, sem endereço, link ou senha, para diagnóstico. O aplicativo limita as tentativas usando o banco de dados.
+
+O link guarda o token no fragmento `#redefinir=…`, removido da barra de endereço assim que a tela abre. O token fica somente na memória até a troca ou o retorno ao login. Recarregar a página exige abrir novamente o link do e-mail. O servidor recebe o token exclusivamente no corpo JSON, armazena sua identificação como hash e consome o registro atomicamente para impedir reutilização, inclusive em solicitações simultâneas. A recuperação usa a tabela de verificação que já existia; não requer migração de esquema.
+
+## Aplicativo instalável (PWA)
+
+A abertura mostra **Aurora** com revelação por letras, passando de desfoque de 12px e deslocamento de 10px para texto nítido, inspirada no [Blur Reveal do Spell](https://spell.sh/docs/blur-reveal). O efeito foi adaptado ao CSS do projeto, sem adicionar React ou outra biblioteca. Cada letra revela em dois segundos com aceleração e desaceleração suaves; o intervalo de 100ms entre letras completa o ciclo em **2,5 segundos**. O carregamento acompanha esse tempo e restaura a conta em paralelo. O mesmo efeito aparece após o cadastro de nome e salário. A preferência de reduzir movimentos mostra o nome estático. O menu e o cabeçalho de acesso usam o mesmo ícone verde instalado na tela inicial.
+
+Após entrar na conta, o menu, o título e os cartões do resumo aparecem gradualmente, com transparência e deslocamento de 8px. Cada item leva 500ms, com intervalo de 45ms entre os itens. Essa entrada também acompanha a restauração de uma sessão e a conclusão do cadastro. Filtros e atualizações de dados não repetem o efeito. A preferência de reduzir movimentos revela os itens imediatamente. O controlador de transições cancela a entrada com segurança ao sair ou bloquear o app.
+
+Preparado para abrir em uma janela própria pela tela inicial, com foco em iPhone 13 e posteriores com iOS atualizado. No Safari, abra o endereço publicado, toque em **Compartilhar → Adicionar à Tela de Início** e confirme **Abrir como App**, quando disponível. No Android/Chrome, use **Instalar aplicativo** ou **Adicionar à tela inicial**. É necessário HTTPS; o endereço local funciona somente para testes no computador.
+
+O login, a consulta e o salvamento precisam de internet. O service worker não armazena dados financeiros, senhas ou respostas da API e mostra somente uma página genérica quando o app é aberto sem conexão. Não há fila de lançamentos offline. O bloqueio por inatividade e a preferência de ocultar valores continuam ativos.
+
+Novas versões mostram **Nova versão disponível** com as opções **Atualizar** e **Depois**. A atualização não recarrega automaticamente outras abas nem formulários em edição. Salve ou feche formulários antes de atualizar. Ao preparar uma publicação com `node scripts/prepare-deploy.mjs`, uma identificação dos arquivos públicos atualiza o service worker na cópia de publicação. Use sempre essa preparação para publicar; o código fonte mantém o marcador original.
+
+O ícone usa a imagem enviada pelo usuário, com a letra em verde-lima sobre fundo preto. A imagem principal está em `dist/assets/icons/aurora-icon-1024.png`. Derivados incluídos: PNG de 192 × 192 e 512 × 512, ícone adaptável de 512 × 512 e `apple-touch-icon` de 180 × 180. O símbolo mantém espaço ao redor para recortes. A tela de abertura é controlada pelo sistema; nenhuma imagem de abertura personalizada foi adicionada. A referência e o prompt de edição estão em [design-system/aurora-icon.md](design-system/aurora-icon.md).
+
+Antes da liberação, conferir instalação e uso em um iPhone real: abertura independente, sessão, bloqueio, teclado, gráficos, retorno de segundo plano e atualização. A preparação local não publica mudanças na Vercel.
