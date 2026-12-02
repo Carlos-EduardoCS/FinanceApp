@@ -103,9 +103,17 @@ test('unconfigured recovery fails uniformly and database rate limiting applies t
   assert.equal((await f.request('unknown@example.test')).status, 429); assert.equal(f.messages.length, 0);
 });
 
-test('Gmail sender uses a fixed sender and safe message content without exposing credentials', async () => {
+test('Gmail sender uses a fixed sender and safe message content without exposing credentials', async t => {
+  const logs = [];
+  t.mock.method(console, 'warn', message => logs.push(message));
   assert.equal(createGmailResetSender({ user: '', password: '' }), null);
   assert.equal(createGmailResetSender({ user: 'test@gmail.com', password: 'normal-password' }), null);
+  assert.equal(createGmailResetSender({ user: 'private@example.test', password: 'abcdefghijklmnop' }), null);
+  assert.deepEqual(logs, [
+    '[aurora-email] Recovery disabled: GMAIL_USER=missing; GMAIL_APP_PASSWORD=missing',
+    '[aurora-email] Recovery disabled: GMAIL_USER=valid; GMAIL_APP_PASSWORD=invalid',
+    '[aurora-email] Recovery disabled: GMAIL_USER=invalid; GMAIL_APP_PASSWORD=valid',
+  ]);
   const messages = [];
   const sender = createGmailResetSender({ user: 'aurora@gmail.com', password: 'abcd efgh ijkl mnop',
     transport: { async sendMail(message) { messages.push(message); } },

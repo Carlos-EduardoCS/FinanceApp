@@ -9,7 +9,13 @@ export function createGmailResetSender({ user = process.env.GMAIL_USER,
   password = process.env.GMAIL_APP_PASSWORD, transport = null } = {}) {
   const address = typeof user === 'string' ? user.trim().toLowerCase() : '';
   const appPassword = typeof password === 'string' ? password.replace(/\s/g, '') : '';
-  if (!/^[a-z0-9._%+-]+@gmail\.com$/.test(address) || !/^[a-zA-Z]{16}$/.test(appPassword)) return null;
+  const userStatus = !address ? 'missing' : /^[a-z0-9._%+-]+@gmail\.com$/.test(address) ? 'valid' : 'invalid';
+  const passwordStatus = !appPassword ? 'missing' : /^[a-zA-Z]{16}$/.test(appPassword) ? 'valid' : 'invalid';
+  if (userStatus !== 'valid' || passwordStatus !== 'valid') {
+    // Fixed status labels only: never log credential contents or their lengths.
+    console.warn(`[aurora-email] Recovery disabled: GMAIL_USER=${userStatus}; GMAIL_APP_PASSWORD=${passwordStatus}`);
+    return null;
+  }
   let smtp = transport;
   return async ({ email, url }) => {
     smtp ??= nodemailer.createTransport({
